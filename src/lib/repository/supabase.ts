@@ -15,6 +15,7 @@ interface ItemRow {
   scope_node_id?: string | null;
   status: ItemNode["status"];
   is_today: boolean;
+  is_focused?: boolean;
   is_recurring?: boolean;
   recurrence_type?: ItemNode["recurrence_type"];
   recurrence_day_of_month?: number | null;
@@ -45,6 +46,7 @@ const VALID_RECURRENCE = new Set<NonNullable<ItemNode["recurrence_type"]>>(["mon
 
 const toRow = (n: ItemNode, userId: string, includeRecurrenceCols = true): ItemRow => {
   const nowIso = new Date().toISOString();
+  const isFocused = Boolean(n.is_focused);
   const isRecurring = Boolean(n.is_recurring);
   const recurrenceType =
     isRecurring && n.recurrence_type && VALID_RECURRENCE.has(n.recurrence_type)
@@ -176,6 +178,18 @@ const toRow = (n: ItemNode, userId: string, includeRecurrenceCols = true): ItemR
     canvasPayload = Object.keys(restCanvas).length > 0 ? (restCanvas as ItemNode["canvas"]) : null;
   }
 
+  if (isFocused) {
+    canvasPayload = {
+      x: canvasPayload?.x ?? 0,
+      y: canvasPayload?.y ?? 0,
+      ...(canvasPayload ?? {}),
+      is_focused: true,
+    };
+  } else if (canvasPayload?.is_focused) {
+    const { is_focused: _removedFocused, ...restCanvas } = canvasPayload;
+    canvasPayload = Object.keys(restCanvas).length > 0 ? (restCanvas as ItemNode["canvas"]) : null;
+  }
+
   const baseRow: ItemRow = {
     id: n.id,
     user_id: n.user_id && UUID_RE.test(n.user_id) ? n.user_id : userId,
@@ -200,6 +214,7 @@ const toRow = (n: ItemNode, userId: string, includeRecurrenceCols = true): ItemR
   };
 
   if (includeRecurrenceCols) {
+    baseRow.is_focused = isFocused;
     baseRow.is_recurring = isRecurring;
     baseRow.recurrence_type = recurrenceType;
     baseRow.recurrence_day_of_month = recurrenceDayOfMonth;
@@ -217,6 +232,8 @@ const toRow = (n: ItemNode, userId: string, includeRecurrenceCols = true): ItemR
 };
 
 const fromRow = (r: ItemRow): ItemNode => {
+  const isFocused =
+    typeof r.is_focused === "boolean" ? r.is_focused : Boolean(r.canvas?.is_focused);
   const recMeta = r.canvas?.recurrence;
   const isRecurring =
     typeof r.is_recurring === "boolean" ? r.is_recurring : Boolean(recMeta?.is_recurring);
@@ -250,6 +267,7 @@ const fromRow = (r: ItemRow): ItemNode => {
     scope_node_id: scopeNodeId,
     status: r.status,
     is_today: !!r.is_today,
+    is_focused: isFocused,
     is_recurring: isRecurring,
     recurrence_type: recurrenceType,
     recurrence_day_of_month: recurrenceDayOfMonth,

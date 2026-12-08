@@ -112,6 +112,7 @@ export interface CanvasMeta {
   scope_node_id?: string | null;
   custom_pos?: boolean | null;
   link_handles?: Record<string, LinkHandleMeta> | null;
+  is_focused?: boolean | null;
 }
 
 export interface ItemNode {
@@ -130,6 +131,8 @@ export interface ItemNode {
   status: Status | null;
   /** Pinned to the "To Do Today" dashboard. */
   is_today: boolean;
+  /** Highlighted as "Em foco" (persisted across devices and readable by Ayo). */
+  is_focused?: boolean;
   /** Recurrence configuration for automatic reactivation on scheduled cycle. */
   is_recurring?: boolean;
   recurrence_type?: RecurrenceType | null;

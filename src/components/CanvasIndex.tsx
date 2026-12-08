@@ -21,6 +21,7 @@ export default function CanvasIndex() {
   const currentUserId = useStore((s) => s.currentUserId);
   const openShareModal = useStore((s) => s.openShareModal);
   const createItem = useStore((s) => s.createItem);
+  const markItemOpened = useStore((s) => s.markItemOpened);
   const router = useRouter();
 
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -158,7 +159,13 @@ export default function CanvasIndex() {
           const shareCount = shareCountByItem[m.id] ?? 0;
           const displayTitle = m.title || p?.name || "Sem título";
           return (
-            <Link key={m.id} href={`/canvas/${m.id}`} className="map-card glass" style={{ ["--accent" as string]: m.canvas?.color ?? p?.color ?? "var(--primary)" }}>
+            <Link
+              key={m.id}
+              href={`/canvas/${m.id}`}
+              className="map-card glass"
+              style={{ ["--accent" as string]: m.canvas?.color ?? p?.color ?? "var(--primary)" }}
+              onClick={() => markItemOpened(m.id)}
+            >
               <div className="map-card-art">
                 <Network size={34} />
                 <button

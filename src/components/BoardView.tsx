@@ -33,9 +33,16 @@ export default function BoardView() {
   const updateProject = useStore((s) => s.updateProject);
   const openDrawer = useStore((s) => s.openDrawer);
   const openCopilot = useStore((s) => s.openCopilot);
+  const markItemOpened = useStore((s) => s.markItemOpened);
 
   const root = rootId ? items[rootId] : null;
   const project = projectId ? projects[projectId] : null;
+
+  useEffect(() => {
+    if (root?.id) {
+      markItemOpened(root.id);
+    }
+  }, [root?.id, markItemOpened]);
 
   const scoped = useMemo(() => {
     let pool = root ? descendantsOf(items, root.id) : Object.values(items);

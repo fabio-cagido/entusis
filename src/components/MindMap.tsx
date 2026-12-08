@@ -960,8 +960,15 @@ function MindMapInner({ rootId }: { rootId: string }) {
   const root = items[rootId];
   const openShareModal = useStore((s) => s.openShareModal);
   const openCopilot = useStore((s) => s.openCopilot);
+  const markItemOpened = useStore((s) => s.markItemOpened);
   const shares = useStore((s) => s.shares);
   const currentUserId = useStore((s) => s.currentUserId);
+
+  useEffect(() => {
+    if (root?.id) {
+      markItemOpened(root.id);
+    }
+  }, [root?.id, markItemOpened]);
 
   /* ---- Isolamento de Escopo Recursivo (scope_node_id) ---- */
   const isSubmap = Boolean(root && (root.parent_id !== null || root.scope_node_id != null));

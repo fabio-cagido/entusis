@@ -16,6 +16,7 @@ function item(p: Partial<ItemNode> & Pick<ItemNode, "title">): ItemNode {
     project_id: null,
     status: null,
     is_today: false,
+    is_focused: false,
     is_recurring: false,
     recurrence_type: null,
     recurrence_day_of_month: null,

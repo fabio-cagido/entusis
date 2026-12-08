@@ -1133,10 +1133,17 @@ export default function PageEditor({ id, compact = false }: { id: string; compac
   const projects = useStore((s) => s.projects);
   const updateItem = useStore((s) => s.updateItem);
   const deleteItem = useStore((s) => s.deleteItem);
+  const markItemOpened = useStore((s) => s.markItemOpened);
   const router = useRouter();
   const [pickIcon, setPickIcon] = useState(false);
 
   const crumbs = useMemo(() => (item ? ancestorsOf(items, item.id) : []), [items, item]);
+
+  useEffect(() => {
+    if (!compact && item?.id) {
+      markItemOpened(item.id);
+    }
+  }, [compact, item?.id, markItemOpened]);
 
   if (!item) {
     return (

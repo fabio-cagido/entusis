@@ -14,6 +14,41 @@ export type TodayTaskFilter = "all" | "doing";
 
 export const TRASH_RETENTION_DAYS = 7;
 export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const LAST_OPENED_STORAGE_KEY = "ayolia_last_opened_items";
+
+function loadLastOpenedAt(): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(LAST_OPENED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof k === "string" && typeof v === "number" && Number.isFinite(v) && v > 0) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveLastOpenedAt(map: Record<string, number>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LAST_OPENED_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function extractFocusedIds(items: Record<string, ItemNode>): string[] {
+  return Object.values(items)
+    .filter((it) => Boolean(it.is_focused))
+    .map((it) => it.id);
+}
 
 export const KANBAN_STATUS_NODES: {
   status: Status;
@@ -263,8 +298,10 @@ interface State {
   sidebarCollapsed: boolean;
   todayTaskFilter: TodayTaskFilter;
   focusedTaskIds: string[];
+  lastOpenedAt: Record<string, number>;
 
   init(repo?: Repository): Promise<void>;
+  markItemOpened(id: string): void;
   ensureProjectKanbanBranch(projectId: string): void;
   checkRecurringTasks(): number;
   purgeExpiredTrash(): number;
@@ -440,6 +477,7 @@ export const useStore = create<State>((set, get) => {
     sidebarCollapsed: false,
     todayTaskFilter: "doing",
     focusedTaskIds: [],
+    lastOpenedAt: {},
 
     async init(repo) {
       if (initPromise) {
@@ -479,17 +517,22 @@ export const useStore = create<State>((set, get) => {
             favs = [];
           }
 
-          let focusedIds: string[] = [];
-          try {
-            const rawFocused = typeof window !== "undefined" ? localStorage.getItem("ayolia_focused_task_ids") : null;
-            if (rawFocused) {
-              const parsed = JSON.parse(rawFocused);
-              if (Array.isArray(parsed)) {
-                focusedIds = parsed.filter((x): x is string => typeof x === "string");
+          let legacyFocusedIds: string[] = [];
+          const shouldMigrateLegacyFocus =
+            typeof window !== "undefined" &&
+            localStorage.getItem("ayolia_focused_migrated_v1") !== "true";
+          if (shouldMigrateLegacyFocus) {
+            try {
+              const rawFocused = localStorage.getItem("ayolia_focused_task_ids");
+              if (rawFocused) {
+                const parsed = JSON.parse(rawFocused);
+                if (Array.isArray(parsed)) {
+                  legacyFocusedIds = parsed.filter((x): x is string => typeof x === "string");
+                }
               }
+            } catch {
+              legacyFocusedIds = [];
             }
-          } catch {
-            focusedIds = [];
           }
 
           // Limpar localStorage legado para não re-duplicar ou sobrescrever estado do banco quando usando Supabase
@@ -649,6 +692,33 @@ export const useStore = create<State>((set, get) => {
           }
 
           const sharesMap = Object.fromEntries((snap.shares ?? []).map((sh) => [sh.id, sh]));
+          const storedLastOpened = loadLastOpenedAt();
+          const existingLastOpened = get().lastOpenedAt;
+          const mergedLastOpened: Record<string, number> = { ...storedLastOpened };
+          for (const [id, ts] of Object.entries(existingLastOpened)) {
+            mergedLastOpened[id] = Math.max(mergedLastOpened[id] ?? 0, ts);
+          }
+
+          // Migração única de tarefas "Em foco" legadas (localStorage -> is_focused persistido no banco)
+          if (shouldMigrateLegacyFocus && typeof window !== "undefined") {
+            for (const fid of legacyFocusedIds) {
+              const target = itemsMap[fid];
+              if (target && !target.is_focused) {
+                itemsMap[fid] = {
+                  ...target,
+                  is_focused: true,
+                  updated_at: new Date().toISOString(),
+                };
+                touchedItems.push(fid);
+              }
+            }
+            try {
+              localStorage.setItem("ayolia_focused_migrated_v1", "true");
+              localStorage.removeItem("ayolia_focused_task_ids");
+            } catch {
+              // ignore storage errors
+            }
+          }
 
           set({
             repo: r,
@@ -657,12 +727,13 @@ export const useStore = create<State>((set, get) => {
             theme,
             sidebarCollapsed,
             todayTaskFilter,
-            focusedTaskIds: focusedIds.filter((id) => Boolean(itemsMap[id])),
+            focusedTaskIds: extractFocusedIds(itemsMap),
             favorites: favs,
             items: itemsMap,
             trashedItems: trashedMap,
             projects: projectsMap,
             shares: sharesMap,
+            lastOpenedAt: mergedLastOpened,
           });
 
           if (touchedItems.length > 0) touchItems(touchedItems);
@@ -678,6 +749,47 @@ export const useStore = create<State>((set, get) => {
       })();
 
       return initPromise;
+    },
+
+    markItemOpened(id) {
+      if (!id) return;
+      const { items, lastOpenedAt } = get();
+      const target = items[id];
+      if (!target) return;
+
+      const idsToMark: string[] = [id];
+      const visited = new Set<string>([id]);
+      let cur: ItemNode | undefined = target;
+
+      // Walk up parent/submap scope so opening a subpage or submap also bumps its root page
+      while (cur && visited.size < 100) {
+        const nextParentId: string | null = cur.parent_id ?? cur.scope_node_id ?? null;
+        if (!nextParentId || visited.has(nextParentId) || !items[nextParentId]) break;
+        visited.add(nextParentId);
+        idsToMark.push(nextParentId);
+        cur = items[nextParentId];
+      }
+
+      const now = Date.now();
+      let maxKnown = 0;
+      for (const v of Object.values(lastOpenedAt)) {
+        if (v > maxKnown) maxKnown = v;
+      }
+
+      const alreadyTop = idsToMark.every(
+        (targetId) =>
+          (lastOpenedAt[targetId] ?? 0) >= maxKnown &&
+          now - (lastOpenedAt[targetId] ?? 0) < 500
+      );
+      if (alreadyTop && maxKnown > 0) return;
+
+      const nextTs = now > maxKnown ? now : maxKnown - now < 5000 ? maxKnown + 1 : now;
+      const next = { ...lastOpenedAt };
+      for (const targetId of idsToMark) {
+        next[targetId] = nextTs;
+      }
+      saveLastOpenedAt(next);
+      set({ lastOpenedAt: next });
     },
 
     ensureProjectKanbanBranch(projectId) {
@@ -891,7 +1003,12 @@ export const useStore = create<State>((set, get) => {
         project_id: resolvedProjectId,
         canvas: resolvedCanvas,
       });
-      set((s) => ({ items: { ...s.items, [it.id]: it } }));
+      set((s) => {
+        const nextItems = { ...s.items, [it.id]: it };
+        return it.is_focused
+          ? { items: nextItems, focusedTaskIds: extractFocusedIds(nextItems) }
+          : { items: nextItems };
+      });
       touchItems([it.id]);
       return it;
     },
@@ -903,7 +1020,7 @@ export const useStore = create<State>((set, get) => {
         next[it.id] = it;
         pendingItems.add(it.id);
       }
-      set({ items: next });
+      set({ items: next, focusedTaskIds: extractFocusedIds(next) });
       await flush(true);
     },
 
@@ -928,10 +1045,17 @@ export const useStore = create<State>((set, get) => {
 
       set((s) => {
         const items = { ...s.items };
+        let focusChanged = false;
         for (const { id, patch } of patches) {
           const cur = items[id];
           if (!cur) continue;
           const nextPatch: Partial<ItemNode> = { ...patch };
+          if (
+            nextPatch.is_focused !== undefined &&
+            Boolean(nextPatch.is_focused) !== Boolean(cur.is_focused)
+          ) {
+            focusChanged = true;
+          }
 
           // 1. Registro de completed_at exclusivamente no evento de transição de status
           if (nextPatch.status !== undefined && nextPatch.status !== cur.status) {
@@ -1077,7 +1201,9 @@ export const useStore = create<State>((set, get) => {
             }
           }
         }
-        return { items };
+        return focusChanged
+          ? { items, focusedTaskIds: extractFocusedIds(items) }
+          : { items };
       });
       for (const pu of projectUpdates) {
         get().updateProject(pu.id, { name: pu.name });
@@ -1124,6 +1250,7 @@ export const useStore = create<State>((set, get) => {
       set((s) => ({
         items: nextItems,
         trashedItems: nextTrashed,
+        focusedTaskIds: extractFocusedIds(nextItems),
         drawerId: s.drawerId && toTrash.has(s.drawerId) ? null : s.drawerId,
       }));
       touchItems([...toTrash]);
@@ -1174,7 +1301,11 @@ export const useStore = create<State>((set, get) => {
         delete nextTrashed[rId];
       });
 
-      set({ items: nextItems, trashedItems: nextTrashed });
+      set({
+        items: nextItems,
+        trashedItems: nextTrashed,
+        focusedTaskIds: extractFocusedIds(nextItems),
+      });
       touchItems([...toRestore]);
     },
 
@@ -1218,6 +1349,7 @@ export const useStore = create<State>((set, get) => {
       set((s) => ({
         items: nextItems,
         trashedItems: nextTrashed,
+        focusedTaskIds: extractFocusedIds(nextItems),
         drawerId: s.drawerId && toDelete.has(s.drawerId) ? null : s.drawerId,
       }));
 
@@ -1598,19 +1730,18 @@ export const useStore = create<State>((set, get) => {
     },
 
     toggleTaskFocus(id) {
-      const cur = get().focusedTaskIds;
-      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.setItem("ayolia_focused_task_ids", JSON.stringify(next));
-        } catch {
-          // ignore storage errors
-        }
-      }
-      set({ focusedTaskIds: next });
+      const cur = get().items[id];
+      if (!cur) return;
+      get().updateItem(id, { is_focused: !Boolean(cur.is_focused) });
     },
 
     clearFocusedTasks() {
+      const focused = Object.values(get().items).filter((it) => Boolean(it.is_focused));
+      if (focused.length > 0) {
+        get().updateItems(focused.map((it) => ({ id: it.id, patch: { is_focused: false } })));
+      } else {
+        set({ focusedTaskIds: [] });
+      }
       if (typeof window !== "undefined") {
         try {
           localStorage.removeItem("ayolia_focused_task_ids");
@@ -1618,7 +1749,6 @@ export const useStore = create<State>((set, get) => {
           // ignore storage errors
         }
       }
-      set({ focusedTaskIds: [] });
     },
 
     applyRemote(c) {
@@ -1630,7 +1760,7 @@ export const useStore = create<State>((set, get) => {
             const trashedItems = { ...s.trashedItems };
             delete items[c.id!];
             delete trashedItems[c.id!];
-            return { items, trashedItems };
+            return { items, trashedItems, focusedTaskIds: extractFocusedIds(items) };
           });
         } else if (c.record && !pendingItems.has(c.record.id)) {
           const r = c.record as ItemNode;
@@ -1646,7 +1776,7 @@ export const useStore = create<State>((set, get) => {
                 delete trashedItems[r.id];
                 items[r.id] = r;
               }
-              return { items, trashedItems };
+              return { items, trashedItems, focusedTaskIds: extractFocusedIds(items) };
             });
           }
         }
@@ -1696,6 +1826,15 @@ export function childrenOf(items: Record<string, ItemNode>, parentId: string | n
   return Object.values(items)
     .filter((i) => i.parent_id === parentId)
     .sort((a, b) => a.sort_order - b.sort_order);
+}
+
+export function getItemRecencyMs(
+  item: Pick<ItemNode, "id" | "updated_at" | "created_at">,
+  lastOpenedAt: Record<string, number>
+): number {
+  const openedMs = lastOpenedAt[item.id] ?? 0;
+  const updatedMs = Date.parse(item.updated_at || item.created_at || "") || 0;
+  return Math.max(openedMs, updatedMs);
 }
 
 export function descendantsOf(items: Record<string, ItemNode>, rootId: string): ItemNode[] {

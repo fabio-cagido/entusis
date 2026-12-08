@@ -38,6 +38,7 @@ interface DbItemRow {
   scope_node_id?: string | null;
   status: "BACKLOG" | "TODO" | "DOING" | "DONE" | null;
   is_today: boolean;
+  is_focused?: boolean;
   is_recurring?: boolean;
   recurrence_type?: "monthly" | "weekly" | null;
   deleted_at?: string | null;
@@ -52,6 +53,7 @@ interface DbItemRow {
     shape?: string | null;
     deleted_at?: string | null;
     scope_node_id?: string | null;
+    is_focused?: boolean | null;
     submap_canvas_data?: {
       nodes?: { id: string; data?: { label?: string } }[];
       edges?: { id: string; source: string; target: string; label?: string }[];
@@ -433,11 +435,15 @@ export async function POST(request: NextRequest) {
       BACKLOG: "Backlog",
     };
 
+    const isNodeFocused = (node: DbItemRow): boolean =>
+      Boolean(node.is_focused ?? node.canvas?.is_focused);
+
     interface ActiveTaskEntry {
       node: DbItemRow;
       projectName: string;
       status: "DOING" | "TODO" | "BACKLOG" | null;
       isToday: boolean;
+      isFocused: boolean;
     }
 
     const globalActiveTasks: ActiveTaskEntry[] = [];
@@ -448,7 +454,8 @@ export async function POST(request: NextRequest) {
 
       const effStatus = getEffectiveStatus(it);
       if (effStatus === "DONE") continue;
-      if (effStatus === null && !it.is_today) continue;
+      const focused = isNodeFocused(it);
+      if (effStatus === null && !it.is_today && !focused) continue;
 
       const topRoot = findTopRoot(it.id);
       const projectName =
@@ -459,14 +466,16 @@ export async function POST(request: NextRequest) {
         projectName,
         status: effStatus,
         isToday: Boolean(it.is_today),
+        isFocused: focused,
       });
     }
 
     const statusRank = (entry: ActiveTaskEntry): number => {
-      if (entry.status === "DOING") return 0;
-      if (entry.isToday) return 1;
-      if (entry.status === "TODO") return 2;
-      return 3;
+      if (entry.isFocused) return 0;
+      if (entry.status === "DOING") return 1;
+      if (entry.isToday) return 2;
+      if (entry.status === "TODO") return 3;
+      return 4;
     };
 
     globalActiveTasks.sort((a, b) => {
@@ -475,6 +484,7 @@ export async function POST(request: NextRequest) {
       return a.projectName.localeCompare(b.projectName, "pt-BR");
     });
 
+    const focusedCount = globalActiveTasks.filter((t) => t.isFocused).length;
     const doingCount = globalActiveTasks.filter((t) => t.status === "DOING").length;
     const todayCount = globalActiveTasks.filter((t) => t.isToday).length;
     const todoCount = globalActiveTasks.filter((t) => t.status === "TODO").length;
@@ -482,7 +492,7 @@ export async function POST(request: NextRequest) {
 
     const globalTasksLines: string[] = [
       `## RESUMO GLOBAL DE TAREFAS ATIVAS (TODOS OS PROJETOS)`,
-      `Total: ${globalActiveTasks.length} tarefas não concluídas (${doingCount} Fazendo | ${todayCount} Em foco hoje | ${todoCount} A Fazer | ${backlogCount} Backlog)`,
+      `Total: ${globalActiveTasks.length} tarefas não concluídas (${focusedCount} Em Foco [EM FOCO] | ${doingCount} Fazendo | ${todayCount} Para Hoje | ${todoCount} A Fazer | ${backlogCount} Backlog)`,
     ];
 
     if (globalActiveTasks.length === 0) {
@@ -491,12 +501,14 @@ export async function POST(request: NextRequest) {
       for (const entry of globalActiveTasks) {
         const stLabel = entry.status
           ? COMPACT_STATUS_LABEL[entry.status] || entry.status
-          : "Em Foco (Agenda/Hoje)";
+          : "Sem status Kanban";
+        const focusTag = entry.isFocused ? "[EM FOCO] " : "";
+        const todaySuffix = entry.isToday ? " | Hoje: Sim" : "";
         const dateSuffix = entry.node.start_time
           ? ` | Data: ${entry.node.start_time.slice(0, 10)}`
           : "";
         globalTasksLines.push(
-          `- [${entry.projectName}] ${entry.node.title || "Sem título"} | Status: ${stLabel} | Em foco: ${entry.isToday ? "Sim" : "Não"}${dateSuffix}`,
+          `- ${focusTag}[${entry.projectName}] ${entry.node.title || "Sem título"} | Status: ${stLabel} | is_focused: ${entry.isFocused ? "true" : "false"}${todaySuffix}${dateSuffix}`,
         );
       }
     }
@@ -676,7 +688,8 @@ export async function POST(request: NextRequest) {
             if (effSt) {
               metaTags.push(`Status Kanban: ${STATUS_PT[effSt] || effSt}`);
             }
-            if (child.is_today) metaTags.push(`Foco de Hoje`);
+            if (isNodeFocused(child)) metaTags.push(`EM FOCO`);
+            if (child.is_today) metaTags.push(`Para Hoje`);
             if (child.is_recurring) {
               metaTags.push(`Recorrente (${child.recurrence_type || "ativo"})`);
             }
@@ -829,6 +842,7 @@ COMO USAR OS DADOS:
 2. **Cite pelo nome** os ramos e setores relevantes (ex: Comercial, Fiscal, Contexto) quando a resposta for analítica.
 3. **Leia o conteúdo das páginas:** o texto dentro de cada nó (atas, transcrições, notas) e os links marcados como \`[Link]: URL\` fazem parte do contexto. Quando o usuário perguntar sobre um link ou documento, use o que estiver registrado (título, nota e URL). Você não consegue abrir o conteúdo externo de uma URL — se for pedido, diga isso e use apenas o que está anotado no nó.
 4. Preste atenção às conexões livres entre ramos e às notas: elas revelam dependências, dores e retrabalhos.
+5. **Tarefas em foco (\`[EM FOCO]\`):** Quando o usuário perguntar sobre **"tarefas em foco"** (ou o que está em foco agora), liste **exclusivamente** as tarefas marcadas com \`[EM FOCO]\` (\`is_focused: true\`). Nunca inclua nem confunda com tarefas que estão apenas com status \`Fazendo\` ou marcadas com \`Para Hoje\` (\`Hoje: Sim\`). Se nenhuma tarefa tiver \`[EM FOCO]\` / \`is_focused: true\`, diga claramente que não há nenhuma tarefa marcada como "Em foco" no momento.
 
 === ESCOPO ATUAL: ${scopeLabel} ===
 === DADOS DO(S) PROJETO(S) E MAPA(S) MENTAL(IS) ===

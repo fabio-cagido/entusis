@@ -36,7 +36,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { childrenOf, useStore, viewHref } from "@/lib/store";
+import { childrenOf, getItemRecencyMs, useStore, viewHref } from "@/lib/store";
 import type { ItemNode, Project } from "@/lib/types";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
 import AyoliaLogo from "./AyoliaLogo";
@@ -352,6 +352,7 @@ function TreeRow({
   const createItem = useStore((s) => s.createItem);
   const moveItem = useStore((s) => s.moveItem);
   const updateItem = useStore((s) => s.updateItem);
+  const markItemOpened = useStore((s) => s.markItemOpened);
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(depth === 0);
@@ -424,6 +425,7 @@ function TreeRow({
             href={href}
             className="tree-link"
             id={`tree-${item.id}`}
+            onClick={() => markItemOpened(item.id)}
             onDoubleClick={(e) => {
               e.preventDefault();
               setEditingId(item.id);
@@ -641,6 +643,7 @@ function FavoritesList({
   const favorites = useStore((s) => s.favorites);
   const projects = useStore((s) => s.projects);
   const items = useStore((s) => s.items);
+  const markItemOpened = useStore((s) => s.markItemOpened);
   const pathname = usePathname();
   const params = useSearchParams();
 
@@ -687,7 +690,13 @@ function FavoritesList({
         {favoriteEntries.map((f) => (
           <li key={f.id}>
             <div className={`tree-row project-row ${f.active ? "is-active" : ""}`}>
-              <Link href={f.href} className="tree-link">
+              <Link
+                href={f.href}
+                className="tree-link"
+                onClick={() => {
+                  if (f.type === "page") markItemOpened(f.id);
+                }}
+              >
                 {f.type === "project" ? (
                   <span className="project-dot" style={{ background: f.color || "#8b7bff" }} />
                 ) : (
@@ -724,6 +733,7 @@ function FavoritesList({
 
 function QuickSearch() {
   const items = useStore((s) => s.items);
+  const markItemOpened = useStore((s) => s.markItemOpened);
   const [q, setQ] = useState("");
   const results = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -747,7 +757,13 @@ function QuickSearch() {
         <ul className="search-results glass">
           {results.map((r) => (
             <li key={r.id}>
-              <Link href={viewHref(r)} onClick={() => setQ("")}>
+              <Link
+                href={viewHref(r)}
+                onClick={() => {
+                  markItemOpened(r.id);
+                  setQ("");
+                }}
+              >
                 <span>
                   {r.icon ??
                     (r.type === "TASK"
@@ -841,10 +857,18 @@ export default function Sidebar() {
 
   const projects = useStore((s) => s.projects);
   const currentUserId = useStore((s) => s.currentUserId);
+  const lastOpenedAt = useStore((s) => s.lastOpenedAt);
 
   const roots = useMemo(
-    () => childrenOf(items, null).filter((i) => i.type === "PAGE"),
-    [items]
+    () =>
+      childrenOf(items, null)
+        .filter((i) => i.type === "PAGE")
+        .sort((a, b) => {
+          const diff = getItemRecencyMs(b, lastOpenedAt) - getItemRecencyMs(a, lastOpenedAt);
+          if (diff !== 0) return diff;
+          return a.sort_order - b.sort_order;
+        }),
+    [items, lastOpenedAt]
   );
 
   const sharedWithMeRoots = useMemo(
