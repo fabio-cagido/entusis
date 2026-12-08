@@ -31,6 +31,11 @@ import { ITEM_TYPES, STATUSES, STATUS_LABEL, TYPE_LABEL, WEEKDAY_LABEL } from "@
 import type { Attachment, ItemNode, ItemType, RecurrenceType, Status } from "@/lib/types";
 import { detectAttachmentKind, formatWhen, fromLocalInput, toLocalInput, typeIcon } from "@/lib/format";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
+import {
+  AUDIO_COMPRESS_THRESHOLD_BYTES,
+  compressAudioIfNeeded,
+  isAudioFile,
+} from "@/lib/audioCompressor";
 import RichEditor from "./RichEditor";
 import ViewSwitcher from "./ViewSwitcher";
 import {
@@ -42,6 +47,7 @@ import {
 } from "@/lib/google/calendar";
 
 const ATTACHMENTS_BUCKET = "attachments";
+const MAX_ATTACHMENT_BYTES = 48 * 1024 * 1024; // 48 MB (margem segura abaixo do limite de 50 MB do plano gratuito)
 
 const EMOJIS = ["📄", "🧠", "🎯", "🚀", "💡", "📌", "📚", "🗂️", "🕸️", "🎓", "⚙️", "🔥", "✨", "📈", "🧩", "🌱"];
 
@@ -760,6 +766,7 @@ function Attachments({ item }: { item: ItemNode }) {
   const [url, setUrl] = useState("");
   const [label, setLabel] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -775,13 +782,31 @@ function Attachments({ item }: { item: ItemNode }) {
     if (files.length === 0) return;
 
     setUploading(true);
+    setUploadStatus(null);
     setUploadError(null);
 
     try {
       const sb = getSupabase();
       const uploadedAttachments: Attachment[] = [];
 
-      for (const file of files) {
+      for (const rawFile of files) {
+        let file = rawFile;
+        if (isAudioFile(rawFile) && rawFile.size > AUDIO_COMPRESS_THRESHOLD_BYTES) {
+          setUploadStatus("Otimizando áudio para envio... (0%)");
+          file = await compressAudioIfNeeded(rawFile, (pct) => {
+            setUploadStatus(`Otimizando áudio para envio... (${pct}%)`);
+          });
+        }
+
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+          const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+          throw new Error(
+            `O arquivo "${file.name}" (${sizeMb} MB) ultrapassa o limite máximo de 50 MB por arquivo no armazenamento gratuito.`
+          );
+        }
+
+        setUploadStatus(`Enviando "${file.name}"...`);
+
         const safeFileName =
           file.name
             .normalize("NFD")
@@ -887,6 +912,7 @@ function Attachments({ item }: { item: ItemNode }) {
       setUploadError(errMsg);
     } finally {
       setUploading(false);
+      setUploadStatus(null);
     }
   };
 
@@ -968,6 +994,30 @@ function Attachments({ item }: { item: ItemNode }) {
         style={{ display: "none" }}
         onChange={handleFileChange}
       />
+
+      {uploading && uploadStatus && (
+        <div
+          className="attach-progress-banner"
+          role="status"
+          aria-live="polite"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "8px 10px",
+            marginBottom: 10,
+            borderRadius: "var(--radius-sm)",
+            background: "rgba(139, 123, 255, 0.12)",
+            border: "1px solid rgba(139, 123, 255, 0.32)",
+            color: "var(--text)",
+            fontSize: "0.78rem",
+            lineHeight: 1.4,
+          }}
+        >
+          <Loader2 size={14} className="spin" style={{ flexShrink: 0 }} />
+          <span>{uploadStatus}</span>
+        </div>
+      )}
 
       {uploadError && (
         <div

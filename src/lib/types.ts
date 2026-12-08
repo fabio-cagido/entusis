@@ -113,6 +113,8 @@ export interface CanvasMeta {
   custom_pos?: boolean | null;
   link_handles?: Record<string, LinkHandleMeta> | null;
   is_focused?: boolean | null;
+  mindmap_edited_at?: string | null;
+  last_non_focus_updated_at?: string | null;
 }
 
 export interface ItemNode {

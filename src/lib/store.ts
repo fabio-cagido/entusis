@@ -1069,11 +1069,30 @@ export const useStore = create<State>((set, get) => {
           const cur = items[id];
           if (!cur) continue;
           const nextPatch: Partial<ItemNode> = { ...patch };
+          const patchKeys = Object.keys(patch);
+          const isFocusOnlyPatch =
+            patchKeys.length > 0 && patchKeys.every((k) => k === "is_focused");
+
           if (
             nextPatch.is_focused !== undefined &&
             Boolean(nextPatch.is_focused) !== Boolean(cur.is_focused)
           ) {
             focusChanged = true;
+          }
+
+          if (isFocusOnlyPatch) {
+            const prevSortTs = cur.canvas?.last_non_focus_updated_at ?? cur.updated_at;
+            nextPatch.canvas = {
+              ...(cur.canvas ?? { x: 0, y: 0 }),
+              last_non_focus_updated_at: prevSortTs,
+            };
+          } else {
+            const baseCanvas = nextPatch.canvas !== undefined ? nextPatch.canvas : cur.canvas;
+            if (baseCanvas?.last_non_focus_updated_at) {
+              const { last_non_focus_updated_at: _dropSortTs, ...restCanvas } = baseCanvas;
+              nextPatch.canvas =
+                Object.keys(restCanvas).length > 0 ? (restCanvas as ItemNode["canvas"]) : null;
+            }
           }
 
           // 1. Registro de completed_at exclusivamente no evento de transição de status
@@ -1847,13 +1866,104 @@ export function childrenOf(items: Record<string, ItemNode>, parentId: string | n
     .sort((a, b) => a.sort_order - b.sort_order);
 }
 
+export function getNonFocusUpdatedAt(
+  item: Pick<ItemNode, "updated_at" | "created_at" | "canvas">
+): string {
+  return item.canvas?.last_non_focus_updated_at || item.updated_at || item.created_at || "";
+}
+
 export function getItemRecencyMs(
-  item: Pick<ItemNode, "id" | "updated_at" | "created_at">,
+  item: Pick<ItemNode, "id" | "updated_at" | "created_at" | "canvas">,
   lastOpenedAt: Record<string, number>
 ): number {
   const openedMs = lastOpenedAt[item.id] ?? 0;
-  const updatedMs = Date.parse(item.updated_at || item.created_at || "") || 0;
+  const updatedMs = Date.parse(getNonFocusUpdatedAt(item)) || 0;
   return Math.max(openedMs, updatedMs);
+}
+
+export function isTaskEditedInMindMap(
+  it: ItemNode,
+  items: Record<string, ItemNode>
+): boolean {
+  if (it.default_view === "CANVAS") return true;
+  if (it.canvas?.mindmap_edited_at) return true;
+  if (
+    (it.submap_canvas_data?.nodes?.length ?? 0) > 0 ||
+    (it.canvas?.submap_canvas_data?.nodes?.length ?? 0) > 0
+  ) {
+    return true;
+  }
+  for (const child of Object.values(items)) {
+    if (child.deleted_at) continue;
+    if (child.scope_node_id === it.id) return true;
+    if (child.parent_id === it.id && child.type === "MINDMAP_NODE") return true;
+  }
+  return false;
+}
+
+export function getMapSortTimestamp(m: ItemNode): string {
+  if (m.type === "TASK" || m.type === "EVENT") {
+    return (
+      m.canvas?.mindmap_edited_at ??
+      m.canvas?.last_non_focus_updated_at ??
+      m.updated_at
+    );
+  }
+  return m.canvas?.last_non_focus_updated_at ?? m.updated_at;
+}
+
+export function collectRootMindMaps(
+  items: Record<string, ItemNode>,
+  projects: Record<string, Project>
+): { m: ItemNode; project: Project | null }[] {
+  const mapById = new Map<string, { m: ItemNode; project: Project | null }>();
+
+  // 1. Inclui os mapas raiz de todos os Projetos ativos
+  for (const pr of Object.values(projects)) {
+    if (pr.is_archived) continue;
+    const rootItem =
+      (pr.page_id ? items[pr.page_id] : null) ??
+      Object.values(items).find(
+        (i) =>
+          !i.deleted_at &&
+          !i.parent_id &&
+          !i.scope_node_id &&
+          i.type === "PAGE" &&
+          i.project_id === pr.id
+      );
+    if (rootItem && !rootItem.deleted_at) {
+      mapById.set(rootItem.id, { m: rootItem, project: pr });
+    }
+  }
+
+  // 2. Inclui mapas mentais avulsos, páginas raiz de projetos ativos e tarefas/eventos editados no modo mapa mental
+  for (const it of Object.values(items)) {
+    if (it.deleted_at) continue;
+    const linkedProj = it.project_id ? projects[it.project_id] ?? null : null;
+    if (linkedProj?.is_archived) continue;
+
+    if (it.type === "TASK" || it.type === "EVENT") {
+      const isRootLevel = it.parent_id === null && it.scope_node_id == null;
+      const editedAsMindMap =
+        Boolean(it.canvas?.mindmap_edited_at) ||
+        (isRootLevel && isTaskEditedInMindMap(it, items));
+      if (editedAsMindMap && !mapById.has(it.id)) {
+        mapById.set(it.id, { m: it, project: linkedProj });
+      }
+      continue;
+    }
+
+    if (it.parent_id !== null || it.scope_node_id != null) continue;
+    if (it.default_view === "CANVAS" || linkedProj) {
+      if (!mapById.has(it.id)) {
+        mapById.set(it.id, { m: it, project: linkedProj });
+      }
+    }
+  }
+
+  return Array.from(mapById.values()).sort((a, b) =>
+    getMapSortTimestamp(a.m) < getMapSortTimestamp(b.m) ? 1 : -1
+  );
 }
 
 export function descendantsOf(items: Record<string, ItemNode>, rootId: string): ItemNode[] {

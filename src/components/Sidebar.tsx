@@ -36,7 +36,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { childrenOf, getItemRecencyMs, useStore, viewHref } from "@/lib/store";
+import { childrenOf, collectRootMindMaps, getItemRecencyMs, useStore, viewHref } from "@/lib/store";
 import type { ItemNode, Project } from "@/lib/types";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
 import AyoliaLogo from "./AyoliaLogo";
@@ -877,34 +877,10 @@ export default function Sidebar() {
     [roots, currentUserId]
   );
 
-  const mindMapsCount = useMemo(() => {
-    const ids = new Set<string>();
-    for (const pr of Object.values(projects)) {
-      if (pr.is_archived) continue;
-      const rootItem =
-        (pr.page_id ? items[pr.page_id] : null) ??
-        Object.values(items).find(
-          (i) =>
-            !i.deleted_at &&
-            !i.parent_id &&
-            !i.scope_node_id &&
-            i.type === "PAGE" &&
-            i.project_id === pr.id,
-        );
-      if (rootItem && !rootItem.deleted_at) {
-        ids.add(rootItem.id);
-      }
-    }
-    for (const it of Object.values(items)) {
-      if (it.deleted_at || it.parent_id !== null || it.scope_node_id != null) continue;
-      const linkedProj = it.project_id ? projects[it.project_id] ?? null : null;
-      if (linkedProj?.is_archived) continue;
-      if (it.default_view === "CANVAS" || linkedProj) {
-        ids.add(it.id);
-      }
-    }
-    return ids.size;
-  }, [items, projects]);
+  const mindMapsCount = useMemo(
+    () => collectRootMindMaps(items, projects).length,
+    [items, projects]
+  );
 
   const nav = [
     { href: "/today", label: "Hoje", icon: <Sunrise size={16} />, id: "nav-today" },

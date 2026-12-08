@@ -970,6 +970,17 @@ function MindMapInner({ rootId }: { rootId: string }) {
     }
   }, [root?.id, markItemOpened]);
 
+  const touchMindMapEdited = useCallback(() => {
+    const curRoot = useStore.getState().items[rootId];
+    if (!curRoot) return;
+    updateItem(rootId, {
+      canvas: {
+        ...(curRoot.canvas ?? { x: 0, y: 0 }),
+        mindmap_edited_at: new Date().toISOString(),
+      },
+    });
+  }, [rootId, updateItem]);
+
   /* ---- Isolamento de Escopo Recursivo (scope_node_id) ---- */
   const isSubmap = Boolean(root && (root.parent_id !== null || root.scope_node_id != null));
   const activeScopeId: string | null = isSubmap ? rootId : null;
@@ -1789,6 +1800,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
             y: Math.round(node.position.y),
           },
         });
+        touchMindMapEdited();
         return;
       }
 
@@ -1896,6 +1908,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
         }
 
         updateItems(patches);
+        touchMindMapEdited();
         return;
       }
 
@@ -1939,6 +1952,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
         }
 
         updateItems(patches);
+        touchMindMapEdited();
         return;
       }
 
@@ -1951,7 +1965,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
         }),
       );
     },
-    [dropIndicator, rootId, root?.canvas?.x, items, scopedItems, isSubmap, collapsed, getBranchSide, updateItem, updateItems],
+    [dropIndicator, rootId, root?.canvas?.x, items, scopedItems, isSubmap, collapsed, getBranchSide, updateItem, updateItems, touchMindMapEdited],
   );
 
   const deleteLinkEdge = useCallback(
@@ -1973,6 +1987,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
         links: nextLinks,
         ...(nextCanvas ? { canvas: nextCanvas } : {}),
       });
+      touchMindMapEdited();
       setSelectedEdgeIds((prev) => {
         const edgeId = `l-${sourceId}-${targetId}`;
         if (!prev.has(edgeId)) return prev;
@@ -1981,7 +1996,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
         return next;
       });
     },
-    [updateItem],
+    [updateItem, touchMindMapEdited],
   );
 
   const normalizeHandleForNode = useCallback(
@@ -2026,9 +2041,10 @@ function MindMapInner({ rootId }: { rootId: string }) {
           },
         },
       });
+      touchMindMapEdited();
       setSelectedEdgeIds(new Set([`l-${c.source}-${c.target}`]));
     },
-    [normalizeHandleForNode, updateItem],
+    [normalizeHandleForNode, updateItem, touchMindMapEdited],
   );
 
   const onReconnect = useCallback(
@@ -2056,6 +2072,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
             },
           },
         });
+        touchMindMapEdited();
         setSelectedEdgeIds(new Set([`l-${newConnection.source}-${newConnection.target}`]));
         return;
       }
@@ -2124,9 +2141,10 @@ function MindMapInner({ rootId }: { rootId: string }) {
         updateItems(patches);
       }
 
+      touchMindMapEdited();
       setSelectedEdgeIds(new Set([`l-${newConnection.source}-${newConnection.target}`]));
     },
-    [normalizeHandleForNode, updateItem, updateItems],
+    [normalizeHandleForNode, updateItem, updateItems, touchMindMapEdited],
   );
 
   const onEdgesChange = useCallback(
@@ -2230,10 +2248,11 @@ function MindMapInner({ rootId }: { rootId: string }) {
           })),
       );
 
+      touchMindMapEdited();
       setEditingId(n.id);
       setTimeout(() => selectOnly(n.id), 0);
     },
-    [items, scopedItems, activeScopeId, root, rootId, isSubmap, getBranchSide, createItem, updateItems, collapsed, selectOnly],
+    [items, scopedItems, activeScopeId, root, rootId, isSubmap, getBranchSide, createItem, updateItems, collapsed, selectOnly, touchMindMapEdited],
   );
 
   /* ---- addSibling (Irmão do Mapa): Insere abaixo do nó ativo no mesmo lado e recalcula a árvore ---- */
@@ -2312,10 +2331,11 @@ function MindMapInner({ rootId }: { rootId: string }) {
           })),
       );
 
+      touchMindMapEdited();
       setEditingId(n.id);
       setTimeout(() => selectOnly(n.id), 0);
     },
-    [items, scopedItems, activeScopeId, root, rootId, isSubmap, getBranchSide, collapsed, createItem, updateItems, selectOnly],
+    [items, scopedItems, activeScopeId, root, rootId, isSubmap, getBranchSide, collapsed, createItem, updateItems, selectOnly, touchMindMapEdited],
   );
 
   /* ---- Adicionar Forma de Processo / Fluxograma ---- */
@@ -2353,10 +2373,11 @@ function MindMapInner({ rootId }: { rootId: string }) {
         },
       });
 
+      touchMindMapEdited();
       setEditingId(n.id);
       setTimeout(() => selectOnly(n.id), 0);
     },
-    [rf, rootId, activeScopeId, root?.project_id, createItem, selectOnly],
+    [rf, rootId, activeScopeId, root?.project_id, createItem, selectOnly, touchMindMapEdited],
   );
 
   /* ---- Quick-Add: Instanciação e Conexão Automática a partir de Pontos de Ancoragem ---- */
@@ -2414,11 +2435,12 @@ function MindMapInner({ rootId }: { rootId: string }) {
         });
       }
 
+      touchMindMapEdited();
       // Foca imediatamente a nova forma no modo de edição com cursor ativo
       setEditingId(newNode.id);
       setTimeout(() => selectOnly(newNode.id), 0);
     },
-    [items, rootId, activeScopeId, root?.project_id, createItem, updateItem, selectOnly],
+    [items, rootId, activeScopeId, root?.project_id, createItem, updateItem, selectOnly, touchMindMapEdited],
   );
 
   const selectedIds = nodes.filter((n) => n.selected).map((n) => n.id);
@@ -2430,6 +2452,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
     if (withKids && !confirm("Alguns nós possuem ramos filhos. Excluir tudo?")) return;
 
     ids.forEach((id) => deleteItem(id));
+    touchMindMapEdited();
 
     setTimeout(() => {
       const allNow = useStore.getState().items;
@@ -2452,7 +2475,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
           })),
       );
     }, 0);
-  }, [selectedIds, rootId, activeScopeId, isSubmap, childCounts, deleteItem, collapsed]);
+  }, [selectedIds, rootId, activeScopeId, isSubmap, childCounts, deleteItem, collapsed, touchMindMapEdited]);
 
   const collapsibleParentIds = useMemo(() => {
     const nonRootParents = mindScope
@@ -2492,13 +2515,17 @@ function MindMapInner({ rootId }: { rootId: string }) {
     }, 80);
   }, [collapsibleParentIds, hasExpandedBranches, mindScope, rootId, isSubmap, items, updateItems, rf]);
 
-  const setColor = (c: string) =>
+  const setColor = (c: string) => {
     updateItems(selectedIds.map((id) => ({ id, patch: { canvas: { ...(items[id]?.canvas ?? { x: 0, y: 0 }), color: c } } })));
+    touchMindMapEdited();
+  };
 
-  const toTask = () =>
+  const toTask = () => {
     updateItems(
       selectedIds.map((id) => ({ id, patch: { status: items[id]?.status ?? "TODO", project_id: items[id]?.project_id ?? root?.project_id ?? null } })),
     );
+    touchMindMapEdited();
+  };
 
   /* ---- Reordenamento de Irmãos via Teclado (Ctrl/Cmd + ArrowUp / ArrowDown) ---- */
   const moveSiblingOrder = useCallback(
@@ -2555,9 +2582,10 @@ function MindMapInner({ rootId }: { rootId: string }) {
 
       if (patches.length > 0) {
         updateItems(patches);
+        touchMindMapEdited();
       }
     },
-    [items, scopedItems, rootId, isSubmap, getBranchSide, collapsed, updateItems],
+    [items, scopedItems, rootId, isSubmap, getBranchSide, collapsed, updateItems, touchMindMapEdited],
   );
 
   /* ---- keyboard shortcuts ---- */
@@ -2600,7 +2628,10 @@ function MindMapInner({ rootId }: { rootId: string }) {
 
   const ctx = useMemo<Ctx>(
     () => ({
-      rename: (id, title) => updateItem(id, { title }),
+      rename: (id, title) => {
+        updateItem(id, { title });
+        touchMindMapEdited();
+      },
       stopEditing: () => setEditingId(null),
       startEditing: (id) => setEditingId(id),
       open: (id) => openDrawer(id),
@@ -2620,6 +2651,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
           },
         });
         dimensionsRef.current.set(id, { width, height });
+        touchMindMapEdited();
       },
       toggleCollapse: (id) =>
         setCollapsed((s) => {
@@ -2662,6 +2694,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
         }),
       convertToPage: (id) => {
         updateItem(id, { type: "PAGE", icon: "📄" });
+        touchMindMapEdited();
         openDrawer(id);
       },
       createChildPage: (parentId) => {
@@ -2674,10 +2707,12 @@ function MindMapInner({ rootId }: { rootId: string }) {
           icon: "📄",
           content: "<p>Subpágina criada a partir do mapa mental...</p>",
         });
+        touchMindMapEdited();
         openDrawer(n.id);
       },
       deleteNode: (id) => {
         deleteItem(id);
+        touchMindMapEdited();
         setTimeout(() => {
           const allNow = useStore.getState().items;
           const rootNode = allNow[rootId];
@@ -2704,7 +2739,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
         quickAddConnected(sourceId, shape, direction),
       deleteLinkEdge: (sourceId, targetId) => deleteLinkEdge(sourceId, targetId),
     }),
-    [updateItem, openDrawer, createItem, deleteItem, rootId, activeScopeId, isSubmap, root?.project_id, collapsed, scheduleRelayout, items, quickAddConnected, deleteLinkEdge],
+    [updateItem, openDrawer, createItem, deleteItem, rootId, activeScopeId, isSubmap, root?.project_id, collapsed, scheduleRelayout, items, quickAddConnected, deleteLinkEdge, touchMindMapEdited],
   );
 
   if (!root) return <div className="empty-state"><h1>Mapa não encontrado</h1></div>;
