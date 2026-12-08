@@ -348,6 +348,7 @@ const pendingProjects = new Set<string>();
 const pendingProjectDeletes = new Set<string>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let unloadFlushRegistered = false;
 
 export const useStore = create<State>((set, get) => {
   const schedule = () => {
@@ -743,6 +744,24 @@ export const useStore = create<State>((set, get) => {
 
           // Executa verificação automática de tarefas recorrentes na hidratação inicial
           get().checkRecurringTasks();
+
+          if (typeof window !== "undefined" && !unloadFlushRegistered) {
+            unloadFlushRegistered = true;
+            const flushOnLeave = () => {
+              if (
+                pendingItems.size > 0 ||
+                pendingItemDeletes.size > 0 ||
+                pendingProjects.size > 0 ||
+                pendingProjectDeletes.size > 0
+              ) {
+                void get().flushNow();
+              }
+            };
+            window.addEventListener("pagehide", flushOnLeave);
+            document.addEventListener("visibilitychange", () => {
+              if (document.visibilityState === "hidden") flushOnLeave();
+            });
+          }
         } finally {
           initPromise = null;
         }

@@ -232,8 +232,7 @@ const toRow = (n: ItemNode, userId: string, includeRecurrenceCols = true): ItemR
 };
 
 const fromRow = (r: ItemRow): ItemNode => {
-  const isFocused =
-    typeof r.is_focused === "boolean" ? r.is_focused : Boolean(r.canvas?.is_focused);
+  const isFocused = Boolean(r.is_focused) || Boolean(r.canvas?.is_focused);
   const recMeta = r.canvas?.recurrence;
   const isRecurring =
     typeof r.is_recurring === "boolean" ? r.is_recurring : Boolean(recMeta?.is_recurring);
@@ -293,10 +292,40 @@ const fromRow = (r: ItemRow): ItemNode => {
   };
 };
 
+const OPTIONAL_ITEM_COLUMNS = new Set([
+  "is_focused",
+  "is_recurring",
+  "recurrence_type",
+  "recurrence_day_of_month",
+  "recurrence_day_of_week",
+  "last_recurred_at",
+  "deleted_at",
+  "completed_at",
+  "attendees",
+  "google_event_link",
+  "submap_canvas_data",
+  "scope_node_id",
+]);
+
+function extractMissingColumn(err: unknown): string | null {
+  const msg =
+    typeof err === "object" && err !== null && "message" in err
+      ? String((err as { message: unknown }).message)
+      : String(err ?? "");
+  // PostgREST schema cache error: Could not find the 'xyz' column of 'item_nodes' in the schema cache
+  const pgrst = msg.match(/Could not find the '([a-zA-Z0-9_]+)' column/);
+  if (pgrst?.[1]) return pgrst[1];
+  // Postgres error: column "xyz" of relation "item_nodes" does not exist
+  const pg = msg.match(/column "([a-zA-Z0-9_]+)" of relation "item_nodes" does not exist/);
+  if (pg?.[1]) return pg[1];
+  return null;
+}
+
 export class SupabaseRepository implements Repository {
   readonly kind = "supabase" as const;
   private static readonly PAGE_SIZE = 1000;
   private static readonly CHUNK_SIZE = 200;
+  private unsupportedItemColumns = new Set<string>();
 
   constructor(private client: SupabaseClient, private userId: string) {}
 
@@ -346,15 +375,37 @@ export class SupabaseRepository implements Repository {
 
   async upsertItems(items: ItemNode[]) {
     if (!items.length) return;
-    const rows = items.map((i) => toRow(i, this.userId, true));
-    for (let i = 0; i < rows.length; i += SupabaseRepository.CHUNK_SIZE) {
-      const chunk = rows.slice(i, i + SupabaseRepository.CHUNK_SIZE);
-      const { error } = await this.client.from("item_nodes").upsert(chunk);
-      if (error) {
-        // Fallback if migration 0003_recurring_tasks.sql has not been applied yet on Supabase
-        const fallbackChunk = items
-          .slice(i, i + SupabaseRepository.CHUNK_SIZE)
-          .map((item) => toRow(item, this.userId, false));
+    const stripUnsupported = (row: ItemRow): Record<string, unknown> => {
+      if (this.unsupportedItemColumns.size === 0) return row as unknown as Record<string, unknown>;
+      const copy = { ...(row as unknown as Record<string, unknown>) };
+      for (const col of this.unsupportedItemColumns) {
+        delete copy[col];
+      }
+      return copy;
+    };
+
+    for (let i = 0; i < items.length; i += SupabaseRepository.CHUNK_SIZE) {
+      const slice = items.slice(i, i + SupabaseRepository.CHUNK_SIZE);
+      let persisted = false;
+
+      for (let attempt = 0; attempt <= OPTIONAL_ITEM_COLUMNS.size; attempt++) {
+        const chunk = slice.map((item) => stripUnsupported(toRow(item, this.userId, true)));
+        const { error } = await this.client.from("item_nodes").upsert(chunk);
+        if (!error) {
+          persisted = true;
+          break;
+        }
+        const missingCol = extractMissingColumn(error);
+        if (missingCol && OPTIONAL_ITEM_COLUMNS.has(missingCol) && !this.unsupportedItemColumns.has(missingCol)) {
+          this.unsupportedItemColumns.add(missingCol);
+          continue;
+        }
+        break;
+      }
+
+      if (!persisted) {
+        // Fallback if multiple optional columns are unavailable on Supabase
+        const fallbackChunk = slice.map((item) => toRow(item, this.userId, false));
         const { error: fallbackError } = await this.client.from("item_nodes").upsert(fallbackChunk);
         if (fallbackError) throw fallbackError;
       }

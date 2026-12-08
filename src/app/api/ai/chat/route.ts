@@ -436,7 +436,7 @@ export async function POST(request: NextRequest) {
     };
 
     const isNodeFocused = (node: DbItemRow): boolean =>
-      Boolean(node.is_focused ?? node.canvas?.is_focused);
+      Boolean(node.is_focused) || Boolean(node.canvas?.is_focused);
 
     interface ActiveTaskEntry {
       node: DbItemRow;
