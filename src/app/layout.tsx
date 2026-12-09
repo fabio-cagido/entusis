@@ -1,9 +1,10 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import Providers from "@/components/Providers";
 import Sidebar from "@/components/Sidebar";
 import NodeDrawer from "@/components/NodeDrawer";
 import CopilotDrawer from "@/components/CopilotDrawer";
+import MobileBottomNav from "@/components/MobileBottomNav";
 
 export const metadata: Metadata = {
   title: {
@@ -24,6 +25,21 @@ export const metadata: Metadata = {
     shortcut: "/favicon.ico",
     apple: "/logo.png",
   },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Ayolia",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
+    { media: "(prefers-color-scheme: dark)", color: "#090d16" },
+  ],
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 // Opts out of development-only instant-navigation validator
@@ -42,6 +58,7 @@ export default function RootLayout({
           <div className="app-layout">
             <Sidebar />
             <main className="app-main">{children}</main>
+            <MobileBottomNav />
             <NodeDrawer />
             <CopilotDrawer />
           </div>
