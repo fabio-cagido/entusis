@@ -1,4 +1,5 @@
 import type { ItemNode } from "./types";
+import { hasRichTextContent } from "./format";
 
 export const MIN_GAP_Y = 34; // Espaçamento vertical mínimo entre cards (cria corredores limpos de passagem)
 export const VERTICAL_GAP = MIN_GAP_Y;
@@ -51,7 +52,8 @@ export function estimateNodeSize(item: ItemNode, isRoot: boolean): NodeDimension
     !!item.status ||
     !!item.schedule?.start_time ||
     (item.attachments?.length ?? 0) > 0 ||
-    (item.links?.length ?? 0) > 0;
+    (item.links?.length ?? 0) > 0 ||
+    hasRichTextContent(item.content);
   if (hasBadges) {
     height += 24;
   }

@@ -31,6 +31,42 @@ export function detectAttachmentKind(url: string): AttachmentKind {
   return "web";
 }
 
+export function hasRichTextContent(raw: string | null | undefined): boolean {
+  if (!raw || typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+
+  if (trimmed.startsWith("{") && trimmed.includes('"type"')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      let textFound = false;
+      const walk = (node: unknown) => {
+        if (textFound || !node || typeof node !== "object") return;
+        const n = node as { text?: unknown; content?: unknown[] };
+        if (typeof n.text === "string" && n.text.replace(/\u00a0/g, " ").trim().length > 0) {
+          textFound = true;
+          return;
+        }
+        if (Array.isArray(n.content)) {
+          n.content.forEach(walk);
+        }
+      };
+      walk(parsed);
+      return textFound;
+    } catch {
+      // fallback to HTML stripping
+    }
+  }
+
+  const plain = trimmed
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;|&#xA0;/gi, " ")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length > 0;
+}
+
 export function typeIcon(it: Pick<ItemNode, "icon" | "type" | "default_view">): string {
   if (it.icon) return it.icon;
   if (it.default_view === "CANVAS") return "🧠";

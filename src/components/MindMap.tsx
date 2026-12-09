@@ -72,7 +72,7 @@ import {
   layoutTree,
   type NodeDimensions,
 } from "@/lib/layout";
-import { formatWhen, typeIcon } from "@/lib/format";
+import { formatWhen, hasRichTextContent, typeIcon } from "@/lib/format";
 import { downloadMindMapJson } from "@/lib/exporters/mindmap";
 import ViewSwitcher from "./ViewSwitcher";
 
@@ -208,6 +208,7 @@ const MindNodeView = memo(function MindNodeView({ data, selected }: NodeProps<Mi
   };
 
   const firstAttachment = item.attachments[0];
+  const hasTextContent = hasRichTextContent(item.content);
 
   return (
     <div
@@ -389,6 +390,7 @@ const MindNodeView = memo(function MindNodeView({ data, selected }: NodeProps<Mi
       )}
 
       {(item.type === "PAGE" ||
+        hasTextContent ||
         item.status ||
         item.schedule.start_time ||
         item.attachments.length > 0 ||
@@ -400,6 +402,20 @@ const MindNodeView = memo(function MindNodeView({ data, selected }: NodeProps<Mi
             <span className="mind-page-badge" title="Este nó é uma página completa">
               <FileText size={10} /> Página
             </span>
+          )}
+          {hasTextContent && (
+            <button
+              type="button"
+              className="meta-chip mind-text-chip nodrag"
+              title="Contém texto na página"
+              aria-label="Contém texto na página"
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.open(item.id);
+              }}
+            >
+              <FileText size={10} />
+            </button>
           )}
           {submapCount > 0 && (
             <Link
@@ -737,8 +753,26 @@ const ProcessNodeView = memo(function ProcessNodeView({ data, selected }: NodePr
           <span className="process-title">{item.title || <em className="muted">{defaultPlaceholder}</em>}</span>
         )}
 
-        {(item.status || item.schedule?.start_time || (item.attachments?.length ?? 0) > 0 || submapCount > 0) && (
+        {(hasRichTextContent(item.content) ||
+          item.status ||
+          item.schedule?.start_time ||
+          (item.attachments?.length ?? 0) > 0 ||
+          submapCount > 0) && (
           <div className="mind-badges" style={{ marginTop: 4, justifyContent: "center" }}>
+            {hasRichTextContent(item.content) && (
+              <button
+                type="button"
+                className="meta-chip mind-text-chip nodrag"
+                title="Contém texto na página"
+                aria-label="Contém texto na página"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  ctx.open(item.id);
+                }}
+              >
+                <FileText size={9} />
+              </button>
+            )}
             {submapCount > 0 && (
               <Link
                 href={`/canvas/${item.id}`}
@@ -2588,13 +2622,92 @@ function MindMapInner({ rootId }: { rootId: string }) {
     [items, scopedItems, rootId, isSubmap, getBranchSide, collapsed, updateItems, touchMindMapEdited],
   );
 
+  const toggleCollapse = useCallback(
+    (id: string) => {
+      setCollapsed((s) => {
+        const wasCollapsed = s.has(id);
+        const c = new Set(s);
+        if (wasCollapsed) c.delete(id);
+        else c.add(id);
+
+        saveMapStatePatch(rootId, { collapsedIds: Array.from(c) });
+
+        setTimeout(() => {
+          const currentItems = useStore.getState().items;
+          const rootNode = currentItems[rootId];
+          if (!rootNode) return;
+          const currentScoped: Record<string, ItemNode> = { [rootId]: rootNode };
+          for (const it of Object.values(currentItems)) {
+            if (it.id === rootId) continue;
+            if ((it.scope_node_id ?? null) === activeScopeId) {
+              currentScoped[it.id] = it;
+            }
+          }
+          const pos = layoutTree(currentScoped, rootId, c, dimensionsRef.current);
+          useStore.getState().updateItems(
+            Object.entries(pos)
+              .filter(([nodeId]) => !(isSubmap && nodeId === rootId))
+              .map(([nodeId, p]) => ({
+                id: nodeId,
+                patch: {
+                  canvas: {
+                    ...(currentScoped[nodeId]?.canvas ?? { color: null }),
+                    ...p,
+                    custom_pos: false,
+                  },
+                },
+              })),
+          );
+        }, 0);
+
+        return c;
+      });
+    },
+    [rootId, activeScopeId, isSubmap],
+  );
+
   /* ---- keyboard shortcuts ---- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, [contenteditable=true], select") || useStore.getState().drawerId) return;
+      const t = e.target as HTMLElement | null;
+      const activeEl =
+        (typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null) ?? t;
+      const isEditingElement = Boolean(
+        t?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') ||
+          activeEl?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') ||
+          t?.isContentEditable ||
+          activeEl?.isContentEditable,
+      );
+      const st = useStore.getState();
+      const hasModalOrOverlay = Boolean(
+        editingId ||
+          st.drawerId ||
+          st.copilotOpen ||
+          st.shareModalItemId ||
+          st.trashModalOpen ||
+          document.querySelector('[role="dialog"], .modal-backdrop, .notion-action-menu'),
+      );
+      if (isEditingElement || st.drawerId) return;
       if (!wrapRef.current) return;
       const sel = selectedIds[0];
+
+      if (
+        (e.code === "Space" || e.key === " ") &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        if (hasModalOrOverlay) return;
+        if (sel && (childCounts[sel] ?? 0) > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleCollapse(sel);
+        }
+        return;
+      }
+
+      if (hasModalOrOverlay) return;
 
       if ((e.ctrlKey || e.metaKey) && (e.key === "ArrowUp" || e.key === "ArrowDown") && sel) {
         e.preventDefault();
@@ -2624,7 +2737,20 @@ function MindMapInner({ rootId }: { rootId: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedIds, selectedEdgeIds, edges, deleteLinkEdge, addChild, addSibling, moveSiblingOrder, removeSelected, rootId]);
+  }, [
+    selectedIds,
+    selectedEdgeIds,
+    edges,
+    deleteLinkEdge,
+    addChild,
+    addSibling,
+    moveSiblingOrder,
+    removeSelected,
+    rootId,
+    editingId,
+    childCounts,
+    toggleCollapse,
+  ]);
 
   const ctx = useMemo<Ctx>(
     () => ({
@@ -2653,45 +2779,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
         dimensionsRef.current.set(id, { width, height });
         touchMindMapEdited();
       },
-      toggleCollapse: (id) =>
-        setCollapsed((s) => {
-          const wasCollapsed = s.has(id);
-          const c = new Set(s);
-          if (wasCollapsed) c.delete(id);
-          else c.add(id);
-
-          saveMapStatePatch(rootId, { collapsedIds: Array.from(c) });
-
-          setTimeout(() => {
-            const currentItems = useStore.getState().items;
-            const rootNode = currentItems[rootId];
-            if (!rootNode) return;
-            const currentScoped: Record<string, ItemNode> = { [rootId]: rootNode };
-            for (const it of Object.values(currentItems)) {
-              if (it.id === rootId) continue;
-              if ((it.scope_node_id ?? null) === activeScopeId) {
-                currentScoped[it.id] = it;
-              }
-            }
-            const pos = layoutTree(currentScoped, rootId, c, dimensionsRef.current);
-            useStore.getState().updateItems(
-              Object.entries(pos)
-                .filter(([nodeId]) => !(isSubmap && nodeId === rootId))
-                .map(([nodeId, p]) => ({
-                  id: nodeId,
-                  patch: {
-                    canvas: {
-                      ...(currentScoped[nodeId]?.canvas ?? { color: null }),
-                      ...p,
-                      custom_pos: false,
-                    },
-                  },
-                })),
-            );
-          }, 0);
-
-          return c;
-        }),
+      toggleCollapse,
       convertToPage: (id) => {
         updateItem(id, { type: "PAGE", icon: "📄" });
         touchMindMapEdited();
@@ -2739,7 +2827,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
         quickAddConnected(sourceId, shape, direction),
       deleteLinkEdge: (sourceId, targetId) => deleteLinkEdge(sourceId, targetId),
     }),
-    [updateItem, openDrawer, createItem, deleteItem, rootId, activeScopeId, isSubmap, root?.project_id, collapsed, scheduleRelayout, items, quickAddConnected, deleteLinkEdge, touchMindMapEdited],
+    [updateItem, openDrawer, createItem, deleteItem, rootId, activeScopeId, isSubmap, root?.project_id, collapsed, scheduleRelayout, items, quickAddConnected, deleteLinkEdge, touchMindMapEdited, toggleCollapse],
   );
 
   if (!root) return <div className="empty-state"><h1>Mapa não encontrado</h1></div>;
@@ -2796,6 +2884,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
           selectionMode={SelectionMode.Partial}
           selectionKeyCode={null}
           multiSelectionKeyCode="Shift"
+          panActivationKeyCode={selectedIds.length > 0 ? null : "Space"}
           deleteKeyCode={null}
           fitView={false}
           minZoom={0.1}
@@ -3053,7 +3142,7 @@ function MindMapInner({ rootId }: { rootId: string }) {
           )}
 
           <Panel position="bottom-left" className="canvas-hints">
-            <kbd>Arrastar</kbd> reordenar/reaninhar · <kbd>Ctrl+↑/↓</kbd> subir/descer · <kbd>Tab</kbd> filho · <kbd>Enter</kbd> irmão · <kbd>F2</kbd> renomear · <kbd>Del</kbd> excluir
+            <kbd>Arrastar</kbd> reordenar/reaninhar · <kbd>Ctrl+↑/↓</kbd> subir/descer · <kbd>Tab</kbd> filho · <kbd>Enter</kbd> irmão · <kbd>Espaço</kbd> expandir/recolher · <kbd>F2</kbd> renomear · <kbd>Del</kbd> excluir
           </Panel>
         </ReactFlow>
       </div>
