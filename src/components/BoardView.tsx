@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Columns2, FileText, KanbanSquare, Layers, Network, X } from "lucide-react";
-import { descendantsOf, useStore } from "@/lib/store";
+import { compareProjects, descendantsOf, sortProjects, useStore } from "@/lib/store";
 import { STATUSES } from "@/lib/types";
 import KanbanBoard, { type Lane } from "./KanbanBoard";
 import PageEditor from "./PageEditor";
@@ -56,7 +56,7 @@ export default function BoardView() {
     const ids = new Set(scoped.map((i) => i.project_id ?? "none"));
     const ls: Lane[] = Object.values(projects)
       .filter((p) => ids.has(p.id))
-      .sort((a, b) => a.sort_order - b.sort_order)
+      .sort(compareProjects)
       .map((p) => ({ id: p.id, title: p.name, color: p.color, icon: p.icon }));
     if (ids.has("none")) ls.push({ id: "none", title: "Sem projeto", icon: "📥" });
     return ls;
@@ -229,8 +229,7 @@ export default function BoardView() {
           >
             Todos
           </button>
-          {Object.values(projects)
-            .sort((a, b) => a.sort_order - b.sort_order)
+          {sortProjects(Object.values(projects))
             .map((p) => (
               <button
                 key={p.id}

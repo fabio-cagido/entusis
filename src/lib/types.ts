@@ -166,7 +166,7 @@ export interface Project {
   name: string;
   color: string;
   icon: string | null;
-  sort_order: number;
+  sort_order?: number | null;
   created_at: string;
   page_id?: string | null;
   is_archived?: boolean;

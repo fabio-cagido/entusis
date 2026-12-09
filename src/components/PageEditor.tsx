@@ -26,7 +26,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { ancestorsOf, childrenOf, useStore, viewHref } from "@/lib/store";
+import { ancestorsOf, childrenOf, sortProjects, useStore, viewHref } from "@/lib/store";
 import { ITEM_TYPES, STATUSES, STATUS_LABEL, TYPE_LABEL, WEEKDAY_LABEL } from "@/lib/types";
 import type { Attachment, ItemNode, ItemType, RecurrenceType, Status } from "@/lib/types";
 import { detectAttachmentKind, formatWhen, fromLocalInput, toLocalInput, typeIcon } from "@/lib/format";
@@ -58,7 +58,7 @@ function Properties({ item }: { item: ItemNode }) {
   const items = useStore((s) => s.items);
   const shares = useStore((s) => s.shares);
   const updateItem = useStore((s) => s.updateItem);
-  const projectList = useMemo(() => Object.values(projects).sort((a, b) => a.sort_order - b.sort_order), [projects]);
+  const projectList = useMemo(() => sortProjects(Object.values(projects)), [projects]);
 
   const [participantInput, setParticipantInput] = useState("");
   const [participantError, setParticipantError] = useState<string | null>(null);

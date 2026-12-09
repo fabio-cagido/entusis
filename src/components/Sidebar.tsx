@@ -13,6 +13,7 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  GripVertical,
   HardDrive,
   KanbanSquare,
   Link2,
@@ -36,7 +37,30 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { childrenOf, collectRootMindMaps, getItemRecencyMs, useStore, viewHref } from "@/lib/store";
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  childrenOf,
+  collectRootMindMaps,
+  getItemRecencyMs,
+  getSortedActiveProjects,
+  sortProjects,
+  useStore,
+  viewHref,
+} from "@/lib/store";
 import type { ItemNode, Project } from "@/lib/types";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
 import AyoliaLogo from "./AyoliaLogo";
@@ -495,6 +519,111 @@ function TreeRow({
   );
 }
 
+function SortableProjectRow({
+  project: p,
+  active,
+  isEditing,
+  count,
+  menuTargetId,
+  setEditingId,
+  updateProject,
+  onOpenMenu,
+}: {
+  project: Project;
+  active: boolean;
+  isEditing: boolean;
+  count: number;
+  menuTargetId: string | null;
+  setEditingId: (id: string | null) => void;
+  updateProject: (id: string, patch: Partial<Project>) => void;
+  onOpenMenu: (target: ActionMenuTarget) => void;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+    isOver,
+  } = useSortable({ id: p.id, disabled: isEditing });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={style}
+      className={`sortable-project-li ${isDragging ? "is-dragging" : ""} ${
+        isOver && !isDragging ? "is-drop-over" : ""
+      }`}
+    >
+      {isEditing ? (
+        <input
+          autoFocus
+          className="input input-sm"
+          defaultValue={p.name}
+          onBlur={(e) => {
+            updateProject(p.id, { name: e.target.value.trim() || "Sem nome" });
+            setEditingId(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            if (e.key === "Escape") setEditingId(null);
+          }}
+        />
+      ) : (
+        <div
+          className={`tree-row project-row ${active ? "is-active" : ""} ${
+            isDragging ? "is-dragging" : ""
+          }`}
+          {...attributes}
+          {...listeners}
+        >
+          <span className="project-drag-handle" title="Arrastar para reordenar" aria-hidden="true">
+            <GripVertical size={12} />
+          </span>
+          <Link
+            href={`/board?project=${p.id}`}
+            className="tree-link"
+            onDoubleClick={(e) => {
+              e.preventDefault();
+              setEditingId(p.id);
+            }}
+          >
+            <span className="project-dot" style={{ background: p.color }} />
+            <span className="tree-title">{p.name}</span>
+            {count ? <span className="count-pill">{count}</span> : null}
+          </Link>
+          <div className="tree-actions">
+            <button
+              className={`tree-more-btn ${menuTargetId === p.id ? "is-active" : ""}`}
+              title="Mais opções"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                onOpenMenu({
+                  id: p.id,
+                  type: "project",
+                  title: p.name,
+                  rect,
+                });
+              }}
+            >
+              <MoreHorizontal size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
 function ProjectList({
   editingId,
   setEditingId,
@@ -510,13 +639,20 @@ function ProjectList({
   const items = useStore((s) => s.items);
   const createProject = useStore((s) => s.createProject);
   const updateProject = useStore((s) => s.updateProject);
+  const reorderProjects = useStore((s) => s.reorderProjects);
   const params = useSearchParams();
   const pathname = usePathname();
   const [archivedOpen, setArchivedOpen] = useState(false);
 
-  const list = useMemo(() => Object.values(projects).sort((a, b) => a.sort_order - b.sort_order), [projects]);
-  const activeProjects = useMemo(() => list.filter((p) => !p.is_archived), [list]);
-  const archivedProjects = useMemo(() => list.filter((p) => p.is_archived === true), [list]);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
+  );
+
+  const activeProjects = useMemo(() => getSortedActiveProjects(projects), [projects]);
+  const archivedProjects = useMemo(
+    () => sortProjects(Object.values(projects).filter((p) => p.is_archived === true)),
+    [projects]
+  );
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -526,7 +662,17 @@ function ProjectList({
     return c;
   }, [items]);
 
-  const renderProjectItem = (p: Project, isArchived = false) => {
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = activeProjects.findIndex((p) => p.id === active.id);
+    const newIndex = activeProjects.findIndex((p) => p.id === over.id);
+    if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
+    const reorderedIds = arrayMove(activeProjects, oldIndex, newIndex).map((p) => p.id);
+    reorderProjects(reorderedIds);
+  };
+
+  const renderArchivedProjectItem = (p: Project) => {
     const active = pathname === "/board" && params.get("project") === p.id;
     const isEditing = editingId === p.id;
     return (
@@ -546,7 +692,7 @@ function ProjectList({
             }}
           />
         ) : (
-          <div className={`tree-row project-row ${active ? "is-active" : ""} ${isArchived ? "is-archived" : ""}`}>
+          <div className={`tree-row project-row ${active ? "is-active" : ""} is-archived`}>
             <Link
               href={`/board?project=${p.id}`}
               className="tree-link"
@@ -600,9 +746,33 @@ function ProjectList({
           <Plus size={14} />
         </button>
       </header>
-      <ul className="tree">
-        {activeProjects.map((p) => renderProjectItem(p, false))}
-      </ul>
+      <DndContext
+        id="sidebar-projects-dnd"
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragEnd={handleDragEnd}
+      >
+        <SortableContext
+          items={activeProjects.map((p) => p.id)}
+          strategy={verticalListSortingStrategy}
+        >
+          <ul className="tree">
+            {activeProjects.map((p) => (
+              <SortableProjectRow
+                key={p.id}
+                project={p}
+                active={pathname === "/board" && params.get("project") === p.id}
+                isEditing={editingId === p.id}
+                count={counts[p.id] ?? 0}
+                menuTargetId={menuTargetId}
+                setEditingId={setEditingId}
+                updateProject={updateProject}
+                onOpenMenu={onOpenMenu}
+              />
+            ))}
+          </ul>
+        </SortableContext>
+      </DndContext>
 
       <div className="side-archived-group">
         <button
@@ -622,7 +792,7 @@ function ProjectList({
         {archivedOpen && (
           <ul className="tree side-archived-list">
             {archivedProjects.length > 0 ? (
-              archivedProjects.map((p) => renderProjectItem(p, true))
+              archivedProjects.map((p) => renderArchivedProjectItem(p))
             ) : (
               <li className="side-archived-empty">Nenhum projeto arquivado</li>
             )}

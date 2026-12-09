@@ -8,6 +8,7 @@ import {
   Circle,
   Clock,
   Filter,
+  GripVertical,
   KanbanSquare,
   LayoutGrid,
   Maximize2,
@@ -18,7 +19,27 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { formatRecurrenceSummary, isToday, useStore } from "@/lib/store";
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  formatRecurrenceSummary,
+  getSortedActiveProjects,
+  isToday,
+  useStore,
+} from "@/lib/store";
 import type { ItemNode, Project, Status } from "@/lib/types";
 import KanbanBoard, { type Lane } from "./KanbanBoard";
 import { WeekAgendaStrip } from "./WeekAgendaStrip";
@@ -48,6 +69,26 @@ function ProjectViewCard({
   const [newTitle, setNewTitle] = useState("");
   const focusedTaskIds = useStore((s) => s.focusedTaskIds);
   const toggleTaskFocus = useStore((s) => s.toggleTaskFocus);
+
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+    isOver,
+  } = useSortable({
+    id: project?.id ?? "__unassigned__",
+    disabled: !project,
+  });
+
+  const cardStyle: React.CSSProperties | undefined = project
+    ? {
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }
+    : undefined;
 
   const filteredItems = useMemo(() => {
     let result = items;
@@ -113,10 +154,26 @@ function ProjectViewCard({
   };
 
   return (
-    <div className="notion-project-card">
+    <div
+      ref={project ? setNodeRef : undefined}
+      style={cardStyle}
+      className={`notion-project-card ${isDragging ? "is-dragging" : ""} ${
+        isOver && !isDragging ? "is-drop-over" : ""
+      }`}
+    >
       {/* Header do componente com controles estilo Notion */}
       <div className="notion-card-header">
-        <div className="notion-card-title">
+        <div
+          className={`notion-card-title ${project ? "is-draggable" : ""}`}
+          {...(project ? attributes : {})}
+          {...(project ? listeners : {})}
+          title={project ? "Arraste pelo cabeçalho para reordenar o projeto" : undefined}
+        >
+          {project && (
+            <span className="notion-card-drag-grip" aria-hidden="true">
+              <GripVertical size={13} />
+            </span>
+          )}
           <span className="notion-project-icon">{project?.icon || "📁"}</span>
           <span className="notion-project-name">{project?.name || "Sem projeto"}</span>
           <span className="notion-project-count">{filteredItems.length}</span>
@@ -334,6 +391,11 @@ export default function TodayView() {
   const setGlobalFilter = useStore((s) => s.setTodayTaskFilter);
   const focusedTaskIds = useStore((s) => s.focusedTaskIds);
   const clearFocusedTasks = useStore((s) => s.clearFocusedTasks);
+  const reorderProjects = useStore((s) => s.reorderProjects);
+
+  const projectSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
+  );
 
   useEffect(() => {
     checkRecurringTasks();
@@ -364,11 +426,17 @@ export default function TodayView() {
     [items, projects],
   );
 
-  const projectList = useMemo(() => {
-    return Object.values(projects)
-      .filter((p) => !p.is_archived)
-      .sort((a, b) => a.sort_order - b.sort_order);
-  }, [projects]);
+  const projectList = useMemo(() => getSortedActiveProjects(projects), [projects]);
+
+  const handleProjectDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = projectList.findIndex((p) => p.id === active.id);
+    const newIndex = projectList.findIndex((p) => p.id === over.id);
+    if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
+    const reorderedIds = arrayMove(projectList, oldIndex, newIndex).map((p) => p.id);
+    reorderProjects(reorderedIds);
+  };
 
   const itemsByProject = useMemo(() => {
     const map = new Map<string, ItemNode[]>();
@@ -496,29 +564,41 @@ export default function TodayView() {
 
       {/* Conteúdo Principal */}
       {layoutMode === "grid" ? (
-        <div className="notion-projects-grid">
-          {projectList.map((p) => (
-            <ProjectViewCard
-              key={p.id}
-              project={p}
-              items={itemsByProject.get(p.id) || []}
-              onOpenDrawer={openDrawer}
-              onQuickAdd={handleQuickAdd}
-              onUpdateStatus={(id, status) => updateItem(id, { status })}
-            />
-          ))}
+        <DndContext
+          id="today-projects-dnd"
+          sensors={projectSensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleProjectDragEnd}
+        >
+          <SortableContext
+            items={projectList.map((p) => p.id)}
+            strategy={rectSortingStrategy}
+          >
+            <div className="notion-projects-grid">
+              {projectList.map((p) => (
+                <ProjectViewCard
+                  key={p.id}
+                  project={p}
+                  items={itemsByProject.get(p.id) || []}
+                  onOpenDrawer={openDrawer}
+                  onQuickAdd={handleQuickAdd}
+                  onUpdateStatus={(id, status) => updateItem(id, { status })}
+                />
+              ))}
 
-          {/* Tarefas sem projeto associado */}
-          {(itemsByProject.get("none")?.length || 0) > 0 && (
-            <ProjectViewCard
-              project={null}
-              items={itemsByProject.get("none") || []}
-              onOpenDrawer={openDrawer}
-              onQuickAdd={handleQuickAdd}
-              onUpdateStatus={(id, status) => updateItem(id, { status })}
-            />
-          )}
-        </div>
+              {/* Tarefas sem projeto associado */}
+              {(itemsByProject.get("none")?.length || 0) > 0 && (
+                <ProjectViewCard
+                  project={null}
+                  items={itemsByProject.get("none") || []}
+                  onOpenDrawer={openDrawer}
+                  onQuickAdd={handleQuickAdd}
+                  onUpdateStatus={(id, status) => updateItem(id, { status })}
+                />
+              )}
+            </div>
+          </SortableContext>
+        </DndContext>
       ) : (
         <div style={{ marginTop: 24 }}>
           <KanbanBoard

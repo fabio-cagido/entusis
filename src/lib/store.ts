@@ -321,6 +321,7 @@ interface State {
 
   createProject(p: Partial<Project>): Project;
   updateProject(id: string, patch: Partial<Project>): void;
+  reorderProjects(orderedIds: string[]): void;
   toggleProjectArchived(id: string): Promise<boolean>;
   deleteProject(id: string): void;
   duplicateProject(id: string): Project | null;
@@ -1553,12 +1554,17 @@ export const useStore = create<State>((set, get) => {
         content: `<h2>${name} — Visão Geral</h2><p>Página central do projeto. Use este espaço para anotações, objetivos estratégicos, anexos e o quadro de tarefas.</p>`,
       });
 
+      const existingOrders = Object.values(get().projects)
+        .map((prItem) => prItem.sort_order)
+        .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+      const nextSortOrder = existingOrders.length > 0 ? Math.max(...existingOrders) + 1 : null;
+
       const pr: Project = {
         id,
         name,
         color,
         icon,
-        sort_order: n,
+        sort_order: nextSortOrder,
         created_at: new Date().toISOString(),
         page_id: page.id,
         is_archived: false,
@@ -1598,6 +1604,30 @@ export const useStore = create<State>((set, get) => {
         }
       }
       pendingProjects.add(id);
+      schedule();
+    },
+
+    reorderProjects(orderedIds) {
+      if (!orderedIds.length) return;
+      const { projects } = get();
+      const nextProjects = { ...projects };
+      const changedIds: string[] = [];
+
+      orderedIds.forEach((id, index) => {
+        const cur = nextProjects[id];
+        if (!cur) return;
+        if (cur.sort_order !== index) {
+          nextProjects[id] = { ...cur, sort_order: index };
+          changedIds.push(id);
+        }
+      });
+
+      if (changedIds.length === 0) return;
+
+      set({ projects: nextProjects });
+      for (const id of changedIds) {
+        pendingProjects.add(id);
+      }
       schedule();
     },
 
@@ -1859,6 +1889,31 @@ export const useStore = create<State>((set, get) => {
 });
 
 /* ---------- pure helpers (use with useMemo over `items`) ---------- */
+
+export function compareProjects(a: Project, b: Project): number {
+  const aOrder = typeof a.sort_order === "number" && Number.isFinite(a.sort_order) ? a.sort_order : null;
+  const bOrder = typeof b.sort_order === "number" && Number.isFinite(b.sort_order) ? b.sort_order : null;
+  if (aOrder !== null && bOrder !== null) {
+    if (aOrder !== bOrder) return aOrder - bOrder;
+  } else if (aOrder !== null) {
+    return -1;
+  } else if (bOrder !== null) {
+    return 1;
+  }
+  const createdDiff = (a.created_at || "").localeCompare(b.created_at || "");
+  if (createdDiff !== 0) return createdDiff;
+  return a.name.localeCompare(b.name, "pt-BR");
+}
+
+export function sortProjects(projects: Project[]): Project[] {
+  return [...projects].sort(compareProjects);
+}
+
+export function getSortedActiveProjects(projects: Record<string, Project>): Project[] {
+  return Object.values(projects)
+    .filter((p) => !p.is_archived)
+    .sort(compareProjects);
+}
 
 export function childrenOf(items: Record<string, ItemNode>, parentId: string | null): ItemNode[] {
   return Object.values(items)

@@ -366,6 +366,7 @@ export class SupabaseRepository implements Repository {
       items: itemRows.map(fromRow),
       projects: projectRows.map((p) => ({
         ...p,
+        sort_order: typeof p.sort_order === "number" && Number.isFinite(p.sort_order) ? p.sort_order : null,
         is_archived: Boolean(p.is_archived),
       })),
       shares: shareRows,
@@ -423,27 +424,27 @@ export class SupabaseRepository implements Repository {
 
   async upsertProjects(projects: Project[]) {
     if (!projects.length) return;
-    const rows = projects.map((p) => ({
-      id: p.id,
-      name: p.name,
-      color: p.color,
-      icon: p.icon,
-      is_archived: Boolean(p.is_archived),
-      sort_order: p.sort_order,
-      created_at: p.created_at,
-      user_id: this.userId,
-    }));
-    const { error } = await this.client.from("projects").upsert(rows);
-    if (error) {
-      const fallbackRows = projects.map((p) => ({
+    const buildRow = (p: Project, includeOptional: boolean) => {
+      const row: Record<string, unknown> = {
         id: p.id,
         name: p.name,
         color: p.color,
         icon: p.icon,
-        sort_order: p.sort_order,
         created_at: p.created_at,
         user_id: this.userId,
-      }));
+      };
+      if (includeOptional) {
+        row.is_archived = Boolean(p.is_archived);
+        if (typeof p.sort_order === "number" && Number.isFinite(p.sort_order)) {
+          row.sort_order = p.sort_order;
+        }
+      }
+      return row;
+    };
+    const rows = projects.map((p) => buildRow(p, true));
+    const { error } = await this.client.from("projects").upsert(rows);
+    if (error) {
+      const fallbackRows = projects.map((p) => buildRow(p, false));
       const { error: fallbackError } = await this.client.from("projects").upsert(fallbackRows);
       if (fallbackError) throw fallbackError;
     }

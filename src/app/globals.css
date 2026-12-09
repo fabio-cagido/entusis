@@ -5704,3 +5704,104 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover {
   }
 }
 
+/* ==========================================================================
+   Project Drag-and-Drop Reordering (Sidebar + TodayView)
+   ========================================================================== */
+
+.sortable-project-li {
+  position: relative;
+  border-radius: var(--radius-sm);
+}
+
+.sortable-project-li.is-drop-over::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  box-shadow: 0 0 6px rgba(99, 102, 241, 0.45);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.sortable-project-li.is-dragging {
+  z-index: 20;
+}
+
+.project-row.is-dragging {
+  opacity: 0.55;
+  background: var(--primary-faint);
+  box-shadow: var(--shadow-sm);
+}
+
+.project-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0;
+  overflow: hidden;
+  opacity: 0;
+  color: var(--text-faint);
+  cursor: grab;
+  flex-shrink: 0;
+  transition: width 0.14s ease, opacity 0.14s ease, color 0.14s ease;
+}
+
+.project-row:hover .project-drag-handle,
+.project-row.is-dragging .project-drag-handle {
+  width: 14px;
+  opacity: 0.75;
+}
+
+.project-drag-handle:hover {
+  opacity: 1;
+  color: var(--text-main);
+}
+
+.project-row.is-dragging {
+  cursor: grabbing;
+}
+
+.notion-card-title.is-draggable {
+  cursor: grab;
+  user-select: none;
+}
+
+.notion-card-title.is-draggable:active {
+  cursor: grabbing;
+}
+
+.notion-card-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+  opacity: 0.35;
+  flex-shrink: 0;
+  touch-action: none;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.notion-card-header:hover .notion-card-drag-grip,
+.notion-project-card.is-dragging .notion-card-drag-grip {
+  opacity: 0.9;
+  color: var(--primary);
+}
+
+.notion-project-card.is-dragging {
+  opacity: 0.65;
+  transform: scale(0.99);
+  box-shadow: var(--shadow-lg);
+  border-radius: var(--radius-md);
+  z-index: 20;
+}
+
+.notion-project-card.is-drop-over {
+  outline: 2px dashed rgba(99, 102, 241, 0.55);
+  outline-offset: 6px;
+  border-radius: var(--radius-md);
+}
+
