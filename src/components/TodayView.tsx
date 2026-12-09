@@ -42,12 +42,14 @@ import {
 } from "@/lib/store";
 import type { ItemNode, Project, Status } from "@/lib/types";
 import KanbanBoard, { type Lane } from "./KanbanBoard";
+import { ProjectUniverseBackdrop, getProjectUniverseConfig } from "./ProjectUniverseBackdrop";
 import { WeekAgendaStrip } from "./WeekAgendaStrip";
 
 type FilterStatus = "ALL" | "DOING" | "TODO" | "DONE";
 
 interface ProjectViewCardProps {
   project: Project | null;
+  universeIndex: number;
   items: ItemNode[];
   onOpenDrawer: (id: string) => void;
   onQuickAdd: (title: string, projectId: string | null, status: Status) => void;
@@ -56,6 +58,7 @@ interface ProjectViewCardProps {
 
 function ProjectViewCard({
   project,
+  universeIndex,
   items,
   onOpenDrawer,
   onQuickAdd,
@@ -89,6 +92,11 @@ function ProjectViewCard({
         transition,
       }
     : undefined;
+
+  const universe = useMemo(
+    () => getProjectUniverseConfig(project, universeIndex),
+    [project, universeIndex],
+  );
 
   const filteredItems = useMemo(() => {
     let result = items;
@@ -157,11 +165,18 @@ function ProjectViewCard({
     <div
       ref={project ? setNodeRef : undefined}
       style={cardStyle}
-      className={`notion-project-card ${isDragging ? "is-dragging" : ""} ${
+      className={`notion-project-card project-universe-portal ${isDragging ? "is-dragging" : ""} ${
         isOver && !isDragging ? "is-drop-over" : ""
-      }`}
+      } ${showFilterMenu ? "is-popover-open" : ""}`}
     >
-      {/* Header do componente com controles estilo Notion */}
+      <ProjectUniverseBackdrop
+        variant={universe.variant}
+        accentColor={universe.palette.accentColor}
+        glowColor={universe.palette.glowColor}
+        glowSecondary={universe.palette.glowSecondary}
+      />
+
+      {/* Header do componente com controles limpos */}
       <div className="notion-card-header">
         <div
           className={`notion-card-title ${project ? "is-draggable" : ""}`}
@@ -242,15 +257,6 @@ function ProjectViewCard({
               <Maximize2 size={13} />
             </Link>
           )}
-
-          {/* Botão New Azul estilo Notion */}
-          <button
-            className="notion-btn-new"
-            onClick={() => setIsCreating(true)}
-            title="Nova tarefa neste projeto"
-          >
-            New
-          </button>
         </div>
       </div>
 
@@ -575,10 +581,11 @@ export default function TodayView() {
             strategy={rectSortingStrategy}
           >
             <div className="notion-projects-grid">
-              {projectList.map((p) => (
+              {projectList.map((p, idx) => (
                 <ProjectViewCard
                   key={p.id}
                   project={p}
+                  universeIndex={idx}
                   items={itemsByProject.get(p.id) || []}
                   onOpenDrawer={openDrawer}
                   onQuickAdd={handleQuickAdd}
@@ -590,6 +597,7 @@ export default function TodayView() {
               {(itemsByProject.get("none")?.length || 0) > 0 && (
                 <ProjectViewCard
                   project={null}
+                  universeIndex={projectList.length}
                   items={itemsByProject.get("none") || []}
                   onOpenDrawer={openDrawer}
                   onQuickAdd={handleQuickAdd}
