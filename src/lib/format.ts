@@ -64,7 +64,7 @@ export function hasRichTextContent(raw: string | null | undefined): boolean {
     .replace(/\u00a0/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return plain.length > 0;
+  return plain.length > 0 || /<(?:img|iframe)\b|data-youtube-video/i.test(trimmed);
 }
 
 export function typeIcon(it: Pick<ItemNode, "icon" | "type" | "default_view">): string {

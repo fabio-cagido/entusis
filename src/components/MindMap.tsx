@@ -400,7 +400,7 @@ const MindNodeView = memo(function MindNodeView({ data, selected }: NodeProps<Mi
         <div className="mind-badges">
           {item.type === "PAGE" && (
             <span className="mind-page-badge" title="Este nó é uma página completa">
-              <FileText size={10} /> Página
+              <FileText size={12} /> Página
             </span>
           )}
           {hasTextContent && (
@@ -414,7 +414,7 @@ const MindNodeView = memo(function MindNodeView({ data, selected }: NodeProps<Mi
                 ctx.open(item.id);
               }}
             >
-              <FileText size={10} />
+              <FileText size={12} />
             </button>
           )}
           {submapCount > 0 && (
@@ -425,17 +425,17 @@ const MindNodeView = memo(function MindNodeView({ data, selected }: NodeProps<Mi
                 textDecoration: "none",
                 background: "rgba(124, 92, 255, 0.14)",
                 color: "#a78bfa",
-                borderColor: "rgba(124, 92, 255, 0.3)",
+                border: "1px solid rgba(124, 92, 255, 0.3)",
               }}
               title={`Submapa interno (${submapCount} item(ns)) — clique para abrir`}
               onClick={(e) => e.stopPropagation()}
             >
-              <Workflow size={10} /> {submapCount}
+              <Workflow size={12} /> {submapCount}
             </Link>
           )}
           {item.status && <span className={`status-pill status-${item.status}`}>{STATUS_LABEL[item.status]}</span>}
           {item.schedule.start_time && (
-            <span className="meta-chip"><CalendarClock size={10} /> {formatWhen(item.schedule.start_time)}</span>
+            <span className="meta-chip"><CalendarClock size={12} /> {formatWhen(item.schedule.start_time)}</span>
           )}
           {firstAttachment && (
             <a
@@ -446,16 +446,16 @@ const MindNodeView = memo(function MindNodeView({ data, selected }: NodeProps<Mi
               title={firstAttachment.label}
               onClick={(e) => e.stopPropagation()}
             >
-              <Paperclip size={10} /> {item.attachments.length}
+              <Paperclip size={12} /> {item.attachments.length}
             </a>
           )}
-          {item.links.length > 0 && <span className="meta-chip"><Link2 size={10} /> {item.links.length}</span>}
+          {item.links.length > 0 && <span className="meta-chip"><Link2 size={12} /> {item.links.length}</span>}
           {customConnectionsCount > 0 && (
             <span
               className="meta-chip custom-conn-chip"
               title={`${customConnectionsCount} conexão(ões) livre(s) (linhas tracejadas)`}
             >
-              <Share2 size={10} /> {customConnectionsCount}
+              <Share2 size={12} /> {customConnectionsCount}
             </span>
           )}
         </div>
@@ -770,7 +770,7 @@ const ProcessNodeView = memo(function ProcessNodeView({ data, selected }: NodePr
                   ctx.open(item.id);
                 }}
               >
-                <FileText size={9} />
+                <FileText size={12} />
               </button>
             )}
             {submapCount > 0 && (
@@ -781,20 +781,20 @@ const ProcessNodeView = memo(function ProcessNodeView({ data, selected }: NodePr
                   textDecoration: "none",
                   background: "rgba(124, 92, 255, 0.14)",
                   color: "#a78bfa",
-                  borderColor: "rgba(124, 92, 255, 0.3)",
+                  border: "1px solid rgba(124, 92, 255, 0.3)",
                 }}
                 title={`Submapa interno (${submapCount} item(ns)) — clique para abrir`}
                 onClick={(e) => e.stopPropagation()}
               >
-                <Workflow size={9} /> {submapCount}
+                <Workflow size={12} /> {submapCount}
               </Link>
             )}
             {item.status && <span className={`status-pill status-${item.status}`}>{STATUS_LABEL[item.status]}</span>}
             {item.schedule?.start_time && (
-              <span className="meta-chip"><CalendarClock size={9} /> {formatWhen(item.schedule.start_time)}</span>
+              <span className="meta-chip"><CalendarClock size={12} /> {formatWhen(item.schedule.start_time)}</span>
             )}
             {(item.attachments?.length ?? 0) > 0 && (
-              <span className="meta-chip"><Paperclip size={9} /> {item.attachments.length}</span>
+              <span className="meta-chip"><Paperclip size={12} /> {item.attachments.length}</span>
             )}
           </div>
         )}
