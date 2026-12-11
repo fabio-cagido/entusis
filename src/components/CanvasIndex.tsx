@@ -6,6 +6,8 @@ import { useMemo, useState } from "react";
 import { FolderKanban, Network, Plus, Search, Upload, UserPlus, Users, X } from "lucide-react";
 import { collectRootMindMaps, descendantsOf, getMapSortTimestamp, useStore } from "@/lib/store";
 import ImportMindMapModal from "./ImportMindMapModal";
+import { ProjectUniverseBackdrop, getProjectUniverseConfig } from "./ProjectUniverseBackdrop";
+import type { Project } from "@/lib/types";
 
 const normalizeText = (s: string) =>
   s
@@ -118,20 +120,37 @@ export default function CanvasIndex() {
       ) : null}
 
       <div className="map-grid">
-        {filteredMaps.map(({ m, project: p, count }) => {
+        {filteredMaps.map(({ m, project: p, count }, idx) => {
           const isSharedWithMe = Boolean(m.user_id && currentUserId && m.user_id !== currentUserId);
           const shareCount = shareCountByItem[m.id] ?? 0;
           const displayTitle = m.title || p?.name || "Sem título";
+          const accentColor = m.canvas?.color ?? p?.color ?? "#8b7bff";
+          const universe = getProjectUniverseConfig(
+            {
+              id: p?.id ?? m.id,
+              name: displayTitle,
+              color: accentColor,
+              icon: m.icon ?? p?.icon ?? null,
+              sort_order: p?.sort_order ?? idx,
+            } as Project,
+            idx,
+          );
           return (
             <Link
               key={m.id}
               href={`/canvas/${m.id}`}
               className="map-card glass"
-              style={{ ["--accent" as string]: m.canvas?.color ?? p?.color ?? "var(--primary)" }}
+              style={{ ["--accent" as string]: accentColor }}
               onClick={() => markItemOpened(m.id)}
             >
               <div className="map-card-art">
-                <Network size={34} />
+                <ProjectUniverseBackdrop
+                  variant={universe.variant}
+                  accentColor={universe.palette.accentColor}
+                  glowColor={universe.palette.glowColor}
+                  glowSecondary={universe.palette.glowSecondary}
+                />
+                <Network size={34} className="map-card-art-icon" />
                 <button
                   type="button"
                   className="map-card-share-btn icon-btn"

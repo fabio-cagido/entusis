@@ -2832,10 +2832,24 @@ function MindMapInner({ rootId }: { rootId: string }) {
 
   if (!root) return <div className="empty-state"><h1>Mapa não encontrado</h1></div>;
 
+  const ambientColor =
+    root.canvas?.color ||
+    (root.project_id ? projects[root.project_id]?.color : null) ||
+    "#8b7bff";
+
   return (
     <MindCtx.Provider value={ctx}>
       <div className="canvas-wrap" ref={wrapRef}>
+        <div
+          className="canvas-universe-ambient"
+          aria-hidden="true"
+          style={{
+            background: `radial-gradient(circle at 8% 10%, ${ambientColor} 0%, transparent 42%), radial-gradient(circle at 92% 90%, #6366f1 0%, transparent 45%)`,
+            opacity: 0.08,
+          }}
+        />
         <ReactFlow<MindNode | ProcessNode, Edge>
+          style={{ position: "relative", zIndex: 1 }}
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}

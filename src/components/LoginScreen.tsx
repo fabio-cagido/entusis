@@ -100,12 +100,106 @@ export default function LoginScreen() {
 
   return (
     <div className="login">
-      <div className="login-card glass">
-        <AyoliaLogo
-          size={84}
-          isLoading={loading}
-          className="brand-logo--lg"
+      <svg
+        className="login-universe-svg"
+        viewBox="0 0 1440 900"
+        fill="none"
+        preserveAspectRatio="xMidYMid slice"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        {/* Órbitas minimalistas */}
+        <ellipse
+          cx="720"
+          cy="450"
+          rx="520"
+          ry="210"
+          transform="rotate(-16 720 450)"
+          stroke="#818cf8"
+          strokeWidth="1"
+          strokeOpacity="0.28"
         />
+        <ellipse
+          cx="720"
+          cy="450"
+          rx="360"
+          ry="140"
+          transform="rotate(-16 720 450)"
+          stroke="#a78bfa"
+          strokeWidth="0.9"
+          strokeDasharray="4 6"
+          strokeOpacity="0.24"
+        />
+        <ellipse
+          cx="720"
+          cy="450"
+          rx="680"
+          ry="290"
+          transform="rotate(11 720 450)"
+          stroke="#6366f1"
+          strokeWidth="0.8"
+          strokeOpacity="0.16"
+        />
+
+        {/* Constelação esquerda */}
+        <path
+          d="M140 220 L255 168 L330 250 L215 335 Z"
+          stroke="#a78bfa"
+          strokeWidth="0.9"
+          strokeOpacity="0.32"
+        />
+        <path
+          d="M255 168 L395 125"
+          stroke="#fbbf24"
+          strokeWidth="0.8"
+          strokeDasharray="3 4"
+          strokeOpacity="0.3"
+        />
+        <circle cx="140" cy="220" r="2.5" fill="#818cf8" fillOpacity="0.7" />
+        <circle cx="255" cy="168" r="3.2" fill="#a78bfa" fillOpacity="0.85" />
+        <circle cx="255" cy="168" r="8" stroke="#a78bfa" strokeWidth="0.8" strokeOpacity="0.28" />
+        <circle cx="330" cy="250" r="2.2" fill="#818cf8" fillOpacity="0.65" />
+        <circle cx="215" cy="335" r="2" fill="#818cf8" fillOpacity="0.55" />
+        <circle cx="395" cy="125" r="2.4" fill="#fbbf24" fillOpacity="0.65" />
+
+        {/* Constelação direita */}
+        <path
+          d="M1070 670 L1185 590 L1290 640 L1235 760 L1120 745"
+          stroke="#818cf8"
+          strokeWidth="0.9"
+          strokeOpacity="0.32"
+        />
+        <path
+          d="M1185 590 L1245 480"
+          stroke="#a78bfa"
+          strokeWidth="0.8"
+          strokeDasharray="3 4"
+          strokeOpacity="0.28"
+        />
+        <circle cx="1070" cy="670" r="2.2" fill="#818cf8" fillOpacity="0.6" />
+        <circle cx="1185" cy="590" r="3.2" fill="#a78bfa" fillOpacity="0.85" />
+        <circle cx="1185" cy="590" r="9" stroke="#818cf8" strokeWidth="0.8" strokeOpacity="0.28" />
+        <circle cx="1290" cy="640" r="2.6" fill="#fbbf24" fillOpacity="0.65" />
+        <circle cx="1235" cy="760" r="2" fill="#818cf8" fillOpacity="0.55" />
+        <circle cx="1120" cy="745" r="1.8" fill="#a78bfa" fillOpacity="0.5" />
+        <circle cx="1245" cy="480" r="2" fill="#a78bfa" fillOpacity="0.55" />
+
+        {/* Estrelas sutis */}
+        <circle cx="480" cy="740" r="1.5" fill="#cbd5e1" fillOpacity="0.45" />
+        <circle cx="960" cy="170" r="1.6" fill="#fbbf24" fillOpacity="0.5" />
+        <circle cx="1160" cy="240" r="1.3" fill="#cbd5e1" fillOpacity="0.4" />
+        <circle cx="290" cy="640" r="1.4" fill="#cbd5e1" fillOpacity="0.4" />
+      </svg>
+
+      <div className="login-card glass">
+        <div className="login-logo-wrap">
+          <div className="login-logo-glow" aria-hidden="true" />
+          <AyoliaLogo
+            size={84}
+            isLoading={loading}
+            className="brand-logo--lg"
+          />
+        </div>
         <h1>Ayolia</h1>
         <p className="muted">Páginas, mapas mentais e agenda em uma única base.</p>
 
