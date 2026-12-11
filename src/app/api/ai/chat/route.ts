@@ -114,6 +114,8 @@ function htmlToCleanText(html: string | null | undefined): string {
   }
 
   return source
+    // Remove blocos de style/script se existirem
+    .replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, "")
     // Preserva links: <a href="URL">texto</a> => texto [Link]: URL
     .replace(
       /<a\s[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
@@ -135,8 +137,10 @@ function htmlToCleanText(html: string | null | undefined): string {
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
+    .replace(/[ \t]{2,}/g, " ")
     .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{2,}/g, "\n")
     .trim();
 }
 
@@ -519,6 +523,7 @@ export async function POST(request: NextRequest) {
     let targetRoots: DbItemRow[] = [];
     let scopeLabel = "Todos os Projetos e Mapas Ativos";
     let hasSpecificProjectFocus = false;
+    let otherProjectsSummaryLine = "";
 
     if (scope === "current" && (requestedRootNodeId || requestedProjectId)) {
       const rootSet = new Map<string, DbItemRow>();
@@ -577,17 +582,29 @@ export async function POST(request: NextRequest) {
       });
 
       const msgNorm = normText(userMessage);
+      const prevHistoryNorm = Array.isArray(body.history)
+        ? body.history
+            .slice(-2)
+            .map((m) => (typeof m?.content === "string" ? normText(m.content) : ""))
+            .join(" ")
+        : "";
 
-      // Verifica se a mensagem do usuário cita o nome de algum projeto específico (case-insensitive)
-      const matchedRoots = allCandidateRoots.filter((r) => {
-        const proj = resolveProjectForNode(r);
-        const rTitle = normText(r.title || "");
-        const pTitle = proj ? normText(proj.name || "") : "";
-        return (
-          (rTitle.length >= 3 && msgNorm.includes(rTitle)) ||
-          (pTitle.length >= 3 && msgNorm.includes(pTitle))
-        );
-      });
+      const matchRootsByText = (searchText: string) =>
+        allCandidateRoots.filter((r) => {
+          const proj = resolveProjectForNode(r);
+          const rTitle = normText(r.title || "");
+          const pTitle = proj ? normText(proj.name || "") : "";
+          return (
+            (rTitle.length >= 3 && searchText.includes(rTitle)) ||
+            (pTitle.length >= 3 && searchText.includes(pTitle))
+          );
+        });
+
+      // Verifica se a mensagem atual (ou a mensagem imediatamente anterior do histórico) cita algum projeto específico (case-insensitive)
+      let matchedRoots = matchRootsByText(msgNorm);
+      if (matchedRoots.length === 0 && prevHistoryNorm) {
+        matchedRoots = matchRootsByText(prevHistoryNorm);
+      }
 
       if (matchedRoots.length > 0) {
         targetRoots = matchedRoots;
@@ -596,7 +613,16 @@ export async function POST(request: NextRequest) {
           const p = resolveProjectForNode(r);
           return p?.name || r.title || "Sem título";
         });
+        const otherNames = allCandidateRoots
+          .filter((r) => !matchedRoots.some((m) => m.id === r.id))
+          .map((r) => {
+            const p = resolveProjectForNode(r);
+            return p?.name || r.title || "Sem título";
+          });
         scopeLabel = `Foco no Projeto: ${Array.from(new Set(matchedNames)).join(", ")}`;
+        if (otherNames.length > 0) {
+          otherProjectsSummaryLine = `\n\n### Demais Projetos/Mapas Ativos (apenas nomes):\n${Array.from(new Set(otherNames)).join(", ")}`;
+        }
       } else {
         targetRoots = allCandidateRoots;
         hasSpecificProjectFocus = false;
@@ -757,7 +783,10 @@ export async function POST(request: NextRequest) {
         contextSections.push(lines.join("\n"));
       }
 
-      return contextSections.join("\n\n---\n\n");
+      return (
+        contextSections.join("\n\n---\n\n") +
+        otherProjectsSummaryLine
+      );
     };
 
     const buildGlobalOverviewContext = (): string => {
@@ -811,23 +840,27 @@ export async function POST(request: NextRequest) {
       return overviewLines.join("\n");
     };
 
-    // Orçamento estrito de contexto: máximo de 12.000 caracteres (~3.000 a 3.500 tokens)
-    const maxContextChars = 12000;
-    let contextText = "";
+    // Histórico limitado às últimas 4 mensagens, truncando mensagens longas para respeitar o teto global
+    const history: ChatMessageInput[] = Array.isArray(body.history)
+      ? body.history
+          .filter(
+            (m) =>
+              m &&
+              (m.role === "user" || m.role === "assistant") &&
+              typeof m.content === "string" &&
+              m.content.trim().length > 0,
+          )
+          .slice(-4)
+          .map((m) => ({
+            role: m.role,
+            content:
+              m.content.length > 800
+                ? `${m.content.slice(0, 800)}…`
+                : m.content,
+          }))
+      : [];
 
-    if (hasSpecificProjectFocus) {
-      const noteCaps = [4000, 2000, 1000, 500, 250, 120, 0];
-      for (const cap of noteCaps) {
-        contextText = buildDetailedProjectContext(cap);
-        if (contextText.length <= maxContextChars) break;
-      }
-    } else {
-      contextText = buildGlobalOverviewContext();
-    }
-
-    const boundedContext = contextText.slice(0, 12000);
-
-    const systemPrompt = `Você é o **Ayo**, a inteligência artificial nativa da plataforma Ayolia — um parceiro sênior de consultoria estratégica e gestão de projetos que trabalha lado a lado com o consultor.
+    const buildSystemPrompt = (ctx: string) => `Você é o **Ayo**, a inteligência artificial nativa da plataforma Ayolia — um parceiro sênior de consultoria estratégica e gestão de projetos que trabalha lado a lado com o consultor.
 
 QUEM VOCÊ É E COMO CONVERSA:
 - Seu nome é **Ayo**. Apresente-se assim apenas se perguntarem quem você é.
@@ -846,40 +879,70 @@ COMO USAR OS DADOS:
 
 === ESCOPO ATUAL: ${scopeLabel} ===
 === DADOS DO(S) PROJETO(S) E MAPA(S) MENTAL(IS) ===
-${boundedContext}
+${ctx}
 === FIM DOS DADOS ===`;
 
-    // Histórico limitado às últimas 4 mensagens, truncando mensagens longas a no máximo 1.500 caracteres cada
-    const history: ChatMessageInput[] = Array.isArray(body.history)
-      ? body.history
-          .filter(
-            (m) =>
-              m &&
-              (m.role === "user" || m.role === "assistant") &&
-              typeof m.content === "string" &&
-              m.content.trim().length > 0,
-          )
-          .slice(-4)
-          .map((m) => ({
-            role: m.role,
-            content:
-              m.content.length > 1500
-                ? `${m.content.slice(0, 1500)}…`
-                : m.content,
-          }))
-      : [];
+    // Teto rígido de segurança: systemPrompt + context + history <= 9.500 caracteres
+    const TOTAL_PAYLOAD_CHAR_CAP = 9500;
+    const promptOverhead = buildSystemPrompt("").length;
+    const historyChars = history.reduce((acc, m) => acc + m.content.length, 0);
+    const maxContextChars = Math.max(
+      1200,
+      TOTAL_PAYLOAD_CHAR_CAP - promptOverhead - historyChars,
+    );
 
-    const groqMessages = [
-      { role: "system" as const, content: systemPrompt },
-      ...history,
-      { role: "user" as const, content: userMessage },
-    ];
+    let contextText = "";
+    if (hasSpecificProjectFocus) {
+      const noteCaps = [2500, 1200, 600, 300, 150, 80, 0];
+      for (const cap of noteCaps) {
+        contextText = buildDetailedProjectContext(cap);
+        if (contextText.length <= maxContextChars) break;
+      }
+    } else {
+      contextText = buildGlobalOverviewContext();
+    }
+
+    let boundedContext = contextText.slice(0, maxContextChars);
+
+    const buildGroqMessages = (ctx: string) => {
+      const sys = buildSystemPrompt(ctx);
+      const remainingForHistory = Math.max(0, TOTAL_PAYLOAD_CHAR_CAP - sys.length);
+      let usedHistory = 0;
+      const fittedHistory: ChatMessageInput[] = [];
+      for (let i = history.length - 1; i >= 0; i--) {
+        const msg = history[i];
+        if (usedHistory + msg.content.length <= remainingForHistory) {
+          fittedHistory.unshift(msg);
+          usedHistory += msg.content.length;
+        } else {
+          const sliceLen = remainingForHistory - usedHistory;
+          if (sliceLen > 120) {
+            fittedHistory.unshift({
+              role: msg.role,
+              content: `${msg.content.slice(0, sliceLen - 1)}…`,
+            });
+          }
+          break;
+        }
+      }
+      return [
+        { role: "system" as const, content: sys },
+        ...fittedHistory,
+        { role: "user" as const, content: userMessage },
+      ];
+    };
 
     const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
     const GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models";
-    const PRIMARY_MODEL = "llama-3.3-70b-versatile";
+    const LONG_CONTEXT_MODELS = [
+      "llama-3.3-70b-versatile",
+      "llama-3.1-8b-instant",
+    ];
 
-    const callGroqWithModel = async (modelName: string) => {
+    const callGroqWithModel = async (
+      modelName: string,
+      messagesPayload: { role: "system" | "user" | "assistant"; content: string }[],
+    ) => {
       const res = await fetch(GROQ_CHAT_URL, {
         method: "POST",
         headers: {
@@ -888,7 +951,7 @@ ${boundedContext}
         },
         body: JSON.stringify({
           model: modelName,
-          messages: groqMessages,
+          messages: messagesPayload,
           temperature: 0.35,
           max_tokens: 1200,
         }),
@@ -907,19 +970,64 @@ ${boundedContext}
       return { ok: false as const, status: res.status, data: null, errText };
     };
 
-    let attempt = await callGroqWithModel(PRIMARY_MODEL);
+    const isContextLengthError = (status: number, errText: string) =>
+      status === 400 &&
+      (errText.includes("context_length_exceeded") ||
+        errText.includes("reduce the length of the messages"));
+
+    const tryWithAutoCompress = async (modelName: string) => {
+      const firstTry = await callGroqWithModel(
+        modelName,
+        buildGroqMessages(boundedContext),
+      );
+      if (firstTry.ok || !isContextLengthError(firstTry.status, firstTry.errText)) {
+        return firstTry;
+      }
+      // Retry automático comprimindo o contexto em 50% se ocorrer context_length_exceeded (400)
+      console.warn(
+        `[api/ai/chat] Modelo "${modelName}" retornou 400 context_length_exceeded. Comprimindo contexto em 50% e tentando novamente...`,
+      );
+      const compressedCtx = boundedContext.slice(
+        0,
+        Math.max(500, Math.floor(boundedContext.length * 0.5)),
+      );
+      boundedContext = compressedCtx;
+      return callGroqWithModel(modelName, buildGroqMessages(compressedCtx));
+    };
+
+    let attempt = await tryWithAutoCompress(LONG_CONTEXT_MODELS[0]);
+
+    for (let i = 1; i < LONG_CONTEXT_MODELS.length && !attempt.ok; i++) {
+      if (
+        attempt.status === 404 ||
+        attempt.status === 413 ||
+        attempt.status === 429 ||
+        isContextLengthError(attempt.status, attempt.errText) ||
+        attempt.errText.includes("model_not_found") ||
+        attempt.errText.includes("model_decommissioned") ||
+        attempt.errText.includes("rate_limit_exceeded")
+      ) {
+        console.warn(
+          `[api/ai/chat] Tentando próximo modelo de janela longa "${LONG_CONTEXT_MODELS[i]}" após HTTP ${attempt.status}...`,
+        );
+        attempt = await tryWithAutoCompress(LONG_CONTEXT_MODELS[i]);
+      } else {
+        break;
+      }
+    }
 
     if (
       !attempt.ok &&
       (attempt.status === 404 ||
         attempt.status === 413 ||
         attempt.status === 429 ||
+        isContextLengthError(attempt.status, attempt.errText) ||
         attempt.errText.includes("model_not_found") ||
         attempt.errText.includes("model_decommissioned") ||
         attempt.errText.includes("rate_limit_exceeded"))
     ) {
       console.warn(
-        `[api/ai/chat] Modelo principal "${PRIMARY_MODEL}" retornou HTTP ${attempt.status}. Consultando modelos ativos em ${GROQ_MODELS_URL}...`,
+        `[api/ai/chat] Modelos principais falharam (HTTP ${attempt.status}). Consultando modelos ativos em ${GROQ_MODELS_URL}...`,
       );
       try {
         const modelsRes = await fetch(GROQ_MODELS_URL, {
@@ -931,16 +1039,15 @@ ${boundedContext}
 
         if (modelsRes.ok) {
           const modelsPayload = (await modelsRes.json()) as {
-            data?: { id: string; active?: boolean }[];
+            data?: { id: string; active?: boolean; context_window?: number }[];
           };
 
           const availableChatModels = (modelsPayload.data ?? [])
             .filter((m) => m && typeof m.id === "string" && m.active !== false)
-            .map((m) => m.id)
-            .filter((id) => {
-              const lower = id.toLowerCase();
+            .filter((m) => {
+              const lower = m.id.toLowerCase();
               return (
-                id !== PRIMARY_MODEL &&
+                !LONG_CONTEXT_MODELS.includes(m.id) &&
                 !lower.includes("whisper") &&
                 !lower.includes("guard") &&
                 !lower.includes("safeguard") &&
@@ -951,17 +1058,26 @@ ${boundedContext}
               );
             })
             .sort((a, b) => {
+              const ctxA = a.context_window ?? 0;
+              const ctxB = b.context_window ?? 0;
+              // Prioriza modelos com janela longa (>= 32k) sobre legados de 8192 tokens
+              const longA = ctxA >= 32000 || ctxA === 0 ? 0 : 1;
+              const longB = ctxB >= 32000 || ctxB === 0 ? 0 : 1;
+              if (longA !== longB) return longA - longB;
+
               const score = (id: string) => {
                 const lower = id.toLowerCase();
-                if (lower.includes("llama")) return 0;
-                if (lower.includes("qwen")) return 1;
-                return 2;
+                if (lower.includes("llama-3.3") || lower.includes("llama-3.1")) return 0;
+                if (lower.includes("llama")) return 1;
+                if (lower.includes("qwen")) return 2;
+                return 3;
               };
-              return score(a) - score(b);
-            });
+              return score(a.id) - score(b.id);
+            })
+            .map((m) => m.id);
 
           for (const dynamicModel of availableChatModels) {
-            const dynamicAttempt = await callGroqWithModel(dynamicModel);
+            const dynamicAttempt = await tryWithAutoCompress(dynamicModel);
             attempt = dynamicAttempt;
             if (dynamicAttempt.ok) {
               break;
@@ -970,6 +1086,7 @@ ${boundedContext}
               dynamicAttempt.status !== 404 &&
               dynamicAttempt.status !== 413 &&
               dynamicAttempt.status !== 429 &&
+              !isContextLengthError(dynamicAttempt.status, dynamicAttempt.errText) &&
               !dynamicAttempt.errText.includes("model_not_found") &&
               !dynamicAttempt.errText.includes("rate_limit_exceeded")
             ) {
